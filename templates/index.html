@@ -4,8 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d0f18">
-  <meta name="description" content="RR — رسائلك أقرب، أسرع، وأبسط.">
+  <meta name="description" content="RR — موقع للوناسة واللعب.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>RR — رسائل مباشرة</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/socket.io.min.js" defer></script>
   <script src="/static/app.js" defer></script>
@@ -28,9 +33,9 @@
 
     <main class="landing">
       <div class="hero-copy">
-        <div class="eyebrow"><span></span> تواصل بلا تعقيد</div>
-        <h1>رسائلك.<br><em>بشكل أجمل.</em></h1>
-        <p>مساحتك الخاصة للحديث مع من يهمك. رسائل فورية، حضور مباشر، وتجربة مصممة لتبقى بسيطة.</p>
+        <div class="eyebrow"><span></span> by REklas</div>
+        <h1>by <em>RR</em></h1>
+        <p>موقع للوناسة واللعب</p>
         <div class="trust-row">
           <div class="mini-avatars"><span>R</span><span>ر</span><span>س</span></div>
           <div><strong>محادثات مباشرة</strong><small>بخصوصية وسهولة</small></div>
@@ -75,6 +80,10 @@
   </section>
 
   <section id="appView" class="app-shell hidden">
+    <div id="supportBanner" class="support-banner hidden">
+      أنت داخل حساب مستخدم بوضع المساعدة
+      <button id="stopSupport" type="button">العودة لحساب المطوّر</button>
+    </div>
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-head">
         <a class="brand compact" href="/">
@@ -87,11 +96,20 @@
           <button id="adminButton" class="icon-button hidden" type="button" title="لوحة المطوّر" aria-label="لوحة المطوّر">
             <svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5.2 3.4 9.4 8 11 4.6-1.6 8-5.8 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-5"/></svg>
           </button>
+          <button id="installButton" class="icon-button hidden" type="button" title="تثبيت التطبيق" aria-label="تثبيت التطبيق">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 19h14"/></svg>
+          </button>
         </div>
       </div>
       <div class="profile-strip">
-        <div id="myAvatar" class="avatar"></div>
-        <div class="grow"><strong id="myName"></strong><small><i class="online-dot"></i> متصل الآن</small></div>
+        <button id="myAvatar" class="avatar" type="button" title="تغيير صورة الحساب" aria-label="تغيير صورة الحساب"></button>
+        <div class="grow">
+          <strong id="myName"></strong>
+          <small><i class="online-dot"></i> متصل الآن</small>
+          <button id="changeAvatar" class="avatar-change" type="button">تغيير الصورة</button>
+          <button id="removeAvatar" class="avatar-change hidden" type="button">إزالة الصورة</button>
+        </div>
+        <input id="avatarInput" class="hidden" type="file" accept="image/jpeg,image/png,image/webp">
         <button id="logoutButton" class="icon-button" type="button" title="تسجيل الخروج" aria-label="تسجيل الخروج">
           <svg viewBox="0 0 24 24"><path d="M10 17l5-5-5-5m5 5H3m14-9h4v18h-4"/></svg>
         </button>
@@ -123,8 +141,14 @@
           <div id="chatAvatar" class="avatar"></div>
           <div class="grow">
             <h3 id="chatName"></h3>
-            <p id="chatStatus"></p>
+            <p><span id="chatStatus"></span> <b id="chatStreak" class="streak-label"></b></p>
           </div>
+          <button id="voiceCallButton" class="icon-button call-button" type="button" aria-label="مكالمة صوتية" title="مكالمة صوتية">
+            <svg viewBox="0 0 24 24"><path d="M6.5 3h3l1.5 5-2 1.5a15 15 0 0 0 5.5 5.5l1.5-2 5 1.5v3A3.5 3.5 0 0 1 17.5 21C9.5 20.5 3.5 14.5 3 6.5A3.5 3.5 0 0 1 6.5 3Z"/></svg>
+          </button>
+          <button id="videoCallButton" class="icon-button call-button" type="button" aria-label="مكالمة فيديو" title="مكالمة فيديو">
+            <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
+          </button>
           <div class="chat-menu-wrap">
             <button id="chatMenuButton" class="icon-button" type="button" aria-label="خيارات المحادثة">
               <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
@@ -147,7 +171,170 @@
         </form>
       </div>
     </main>
+
+    <main id="photosPane" class="photos-pane hidden">
+      <header class="section-head">
+        <div><small>لحظات RR</small><h2>الصور</h2></div>
+        <button id="newPostButton" class="primary-small" type="button">صورة جديدة</button>
+      </header>
+      <div id="postComposer" class="post-composer hidden">
+        <input id="postImage" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+        <label class="image-picker" for="postImage">
+          <span>＋</span><strong>اختر صورة أو افتح الكاميرا</strong>
+        </label>
+        <div id="postPreviewWrap" class="post-preview-wrap hidden"><img id="postPreview" alt="معاينة الصورة"></div>
+        <div class="filter-row">
+          <button type="button" data-filter="none" class="active">عادي</button>
+          <button type="button" data-filter="warm">دافئ</button>
+          <button type="button" data-filter="mono">أبيض وأسود</button>
+          <button type="button" data-filter="bright">ساطع</button>
+          <button type="button" data-filter="rose">وردي</button>
+        </div>
+        <input id="postCaption" maxlength="280" placeholder="اكتب تعليقًا...">
+        <div class="composer-actions">
+          <button id="cancelPost" class="secondary-button" type="button">إلغاء</button>
+          <button id="publishPost" class="primary-small" type="button">نشر</button>
+        </div>
+      </div>
+      <div id="postsFeed" class="posts-feed"></div>
+      <div id="emptyPosts" class="empty-posts hidden">لا توجد صور بعد. كن أول من ينشر.</div>
+    </main>
+
+    <main id="streakPane" class="feature-pane hidden">
+      <header class="section-head">
+        <div><small>لحظات يومية</small><h2>الستريك</h2></div>
+        <button id="newStreakButton" class="primary-small" type="button">إرسال ستريك</button>
+      </header>
+      <section id="streakComposer" class="snap-studio hidden">
+        <video id="snapCamera" autoplay playsinline muted></video>
+        <img id="snapStill" alt="" class="hidden">
+        <video id="snapPlayback" playsinline loop class="hidden"></video>
+        <div class="snap-top">
+          <button id="cancelStreak" type="button">إغلاق</button>
+          <strong id="snapSoundName">بدون صوت</strong>
+        </div>
+        <input id="streakMediaInput" class="hidden" type="file" accept="image/*,video/*">
+        <div id="streakMediaPreview" class="hidden"></div>
+        <div id="snapCaptureBar" class="snap-bar">
+          <button id="pickMediaButton" type="button">من الصور</button>
+          <button id="captureNowButton" class="shutter" type="button" aria-label="تصوير"></button>
+          <button id="flipCameraButton" type="button">قلب</button>
+        </div>
+        <div id="snapReviewBar" class="snap-bar hidden">
+          <button id="retakeSnap" type="button">إعادة</button>
+          <button id="openSoundSheet" type="button">صوت</button>
+          <button id="openSendSheet" type="button">إرسال</button>
+        </div>
+        <section id="snapSoundSheet" class="snap-sheet hidden">
+          <h3>تبي تضيف صوت؟</h3>
+          <button id="clearSnapSound" class="secondary-button" type="button">بدون صوت</button>
+          <div id="snapSoundList"></div>
+        </section>
+        <section id="snapSendSheet" class="snap-sheet hidden">
+          <h3>إرسال الصورة</h3>
+          <div id="snapPeople" class="snap-people"></div>
+          <label class="snap-global"><input id="globalStreak" type="checkbox"> ستريك عام</label>
+          <select id="streakRecipients" class="hidden" multiple></select>
+          <select id="shortcutSelect"><option value="">اختصار مستلمين</option></select>
+          <textarea id="streakCaption" maxlength="180" rows="2" placeholder="كتابة اختيارية..."></textarea>
+          <select id="streakSound" class="hidden"><option value="">بدون صوت</option></select>
+          <button id="sendStreak" class="primary-small" type="button">إرسال الآن</button>
+        </section>
+      </section>
+      <div class="feed-tabs">
+        <button class="active" data-streak-feed="mine" type="button">ستريكاتي</button>
+        <button data-streak-feed="global" type="button">الستريك العام</button>
+      </div>
+      <div id="streakFeed" class="streak-feed"></div>
+    </main>
+
+    <main id="soundsPane" class="feature-pane hidden">
+      <header class="section-head">
+        <div><small>مكتبة RR</small><h2>الأصوات</h2></div>
+        <button id="newSoundButton" class="primary-small" type="button">إنشاء صوت</button>
+      </header>
+      <section id="soundComposer" class="feature-composer hidden">
+        <input id="soundFile" type="file" accept="audio/*">
+        <button id="recordSoundButton" class="secondary-button" type="button">بدء تسجيل صوت</button>
+        <input id="soundName" maxlength="50" placeholder="اسم الصوت">
+        <input id="soundCreator" maxlength="50" placeholder="اسم صاحب الصوت (اختياري)">
+        <select id="soundVisibility"><option value="public">صوت عام</option><option value="private">صوت خاص بي</option></select>
+        <div class="composer-actions">
+          <button id="cancelSound" class="secondary-button" type="button">إلغاء</button>
+          <button id="saveSound" class="primary-small" type="button">حفظ الصوت</button>
+        </div>
+      </section>
+      <div class="feed-tabs">
+        <button class="active" data-sound-tab="public" type="button">أصوات عامة</button>
+        <button data-sound-tab="mine" type="button">أصواتي الخاصة</button>
+        <button id="manageShortcuts" type="button">اختصاراتي</button>
+      </div>
+      <div id="soundsList" class="sounds-list"></div>
+      <section id="shortcutsPanel" class="feature-composer hidden">
+        <h3>اختصار إرسال جديد</h3>
+        <input id="shortcutName" maxlength="30" placeholder="اسم الاختصار">
+        <select id="shortcutMembers" multiple></select>
+        <button id="saveShortcut" class="primary-small" type="button">حفظ الاختصار</button>
+        <div id="shortcutsList"></div>
+      </section>
+    </main>
+
+    <main id="gamesPane" class="feature-pane hidden">
+      <header class="section-head">
+        <div><small>العب مع الجميع</small><h2>الألعاب</h2></div>
+        <button id="refreshGames" class="icon-button" type="button" aria-label="تحديث">↻</button>
+      </header>
+      <div id="gamesHome">
+        <div class="game-catalog">
+          <button data-game-type="xo" type="button"><b>× ○</b><span>إكس أو</span><small>لاعبان</small></button>
+          <button data-game-type="uno" type="button"><b>UNO</b><span>أونو</span><small>2–4 لاعبين</small></button>
+          <button data-game-type="seenjeem" type="button"><b>س ج</b><span>سين جيم</span><small>فريقان وأسئلة</small></button>
+          <button data-game-type="baloot" type="button"><b>♠</b><span>بلوت</span><small>4 لاعبين</small></button>
+        </div>
+        <div class="games-toolbar">
+          <h3>الألعاب العامة</h3>
+          <label><input id="publicGameToggle" type="checkbox" checked> غرفة عامة</label>
+        </div>
+        <div id="publicRooms" class="public-rooms"></div>
+      </div>
+      <section id="gameRoom" class="game-room hidden">
+        <header><button id="leaveGame" type="button">رجوع</button><div><h3 id="gameRoomTitle"></h3><small id="gameRoomCode"></small></div><button id="shareGame" type="button">دعوة لاعبين</button></header>
+        <div id="gameLobby" class="game-lobby"></div>
+        <div id="gameBoard" class="game-board"></div>
+        <aside class="game-chat">
+          <div id="gameMessages"></div>
+          <form id="gameChatForm"><input id="gameChatInput" maxlength="300" placeholder="شات اللعبة..."><button>إرسال</button></form>
+        </aside>
+      </section>
+      <section id="balootRules" class="baloot-rules hidden"></section>
+    </main>
+
+    <nav class="mobile-nav" aria-label="التنقل">
+      <button class="active" type="button" data-view="chats"><span>◌</span>المحادثات</button>
+      <button type="button" data-view="streak"><span>🔥</span>ستريك</button>
+      <button type="button" data-view="sounds"><span>♫</span>أصوات</button>
+      <button type="button" data-view="games"><span>▦</span>ألعاب</button>
+      <button type="button" data-view="photos"><span>▧</span>الصور</button>
+    </nav>
   </section>
+
+  <div id="callModal" class="call-overlay hidden" role="dialog" aria-modal="true">
+    <div class="call-card">
+      <div id="callAvatar" class="avatar call-avatar"></div>
+      <h2 id="callName">مكالمة</h2>
+      <p id="callStatus">جارٍ الاتصال...</p>
+      <div class="video-stage">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <video id="localVideo" autoplay playsinline muted></video>
+      </div>
+      <div class="call-actions">
+        <button id="toggleMic" type="button" title="الميكروفون">🎙</button>
+        <button id="toggleCamera" type="button" title="الكاميرا">📷</button>
+        <button id="acceptCall" class="accept hidden" type="button">قبول</button>
+        <button id="declineCall" class="end" type="button">إنهاء</button>
+      </div>
+    </div>
+  </div>
 
   <div id="adminModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
     <section class="admin-modal">
@@ -160,7 +347,7 @@
           <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </header>
-      <div class="admin-stats">
+      <div id="adminStats" class="admin-stats">
         <div><strong id="statUsers">0</strong><span>حساب</span></div>
         <div><strong id="statOnline">0</strong><span>متصل</span></div>
         <div><strong id="statBanned">0</strong><span>موقوف</span></div>
@@ -174,11 +361,20 @@
           <label for="adminMessage">الرسالة</label>
           <textarea id="adminMessage" maxlength="2000" rows="5" placeholder="اكتب رسالة المطوّر هنا..."></textarea>
           <button id="adminSend" class="primary-button" type="button">إرسال الرسالة</button>
+          <button id="helperRequestButton" class="secondary-button hidden" type="button">طلب موافقة لمراسلة هذا الشخص</button>
         </div>
         <div class="admin-users-wrap">
           <h3>الحسابات المسجلة</h3>
           <div id="adminUsers" class="admin-users"></div>
         </div>
+      </div>
+      <div id="approvalSection" class="audit-section hidden">
+        <h3>طلبات روحي RR للمراسلة</h3>
+        <div id="approvalRequests" class="approval-requests"></div>
+      </div>
+      <div id="auditSection" class="audit-section">
+        <h3>سجل الإدارة</h3>
+        <div id="auditLogs" class="audit-logs"></div>
       </div>
     </section>
   </div>

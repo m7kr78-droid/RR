@@ -1,0 +1,19 @@
+{
+  "name": "RR — للوناسة واللعب",
+  "short_name": "RR",
+  "description": "محادثات وصور ومكالمات مباشرة",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0d14",
+  "theme_color": "#ff6b4a",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

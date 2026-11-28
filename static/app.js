@@ -11,6 +11,24 @@ const state = {
   socket: null,
   typingTimer: null,
   typingVisibleTimer: null,
+  selectedFilter: "none",
+  installPrompt: null,
+  peer: null,
+  localStream: null,
+  callUserId: null,
+  callType: null,
+  pendingOffer: null,
+  socialMediaFile: null,
+  socialOrigin: "gallery",
+  recorder: null,
+  recordedChunks: [],
+  activeRoom: null,
+  gameTimer: null,
+  recordedSoundFile: null,
+  snapStream: null,
+  snapFacing: "environment",
+  snapAudio: null,
+  librarySounds: [],
 };
 
 const avatarColors = [
@@ -28,14 +46,29 @@ function colorFor(name = "") {
 
 function setAvatar(element, user) {
   if (!element || !user) return;
-  const colors = user.is_admin ? ["#ff8a5b", "#ff6b4a"] : colorFor(user.username);
+  const colors = ["developer", "helper"].includes(user.role)
+    ? ["#ff8a5b", "#ff6b4a"]
+    : colorFor(user.username || "");
   element.style.background = `linear-gradient(145deg, ${colors[0]}, ${colors[1]})`;
-  element.textContent = user.username.trim().charAt(0).toUpperCase() || "R";
+  element.replaceChildren();
+  if (user.avatar_url) {
+    const image = document.createElement("img");
+    image.src = user.avatar_url;
+    image.alt = "";
+    element.append(image);
+    return;
+  }
+  element.textContent = (user.username || "R").trim().charAt(0).toUpperCase() || "R";
+}
+
+function refreshMyAvatar() {
+  setAvatar($("#myAvatar"), state.me);
+  $("#removeAvatar").classList.toggle("hidden", !state.me?.avatar_url);
 }
 
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
-  if (options.body && typeof options.body !== "string") {
+  if (options.body && typeof options.body !== "string" && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(options.body);
   }
@@ -70,10 +103,21 @@ function showApp() {
   $("#authView").classList.add("hidden");
   $("#appView").classList.remove("hidden");
   $("#myName").textContent = state.me.username;
-  setAvatar($("#myAvatar"), state.me);
-  $("#adminButton").classList.toggle("hidden", !state.me.is_admin);
+  refreshMyAvatar();
+  $("#adminButton").classList.toggle("hidden", !["developer", "helper"].includes(state.me.role));
+  $("#supportBanner").classList.toggle("hidden", !state.me.impersonating);
+  const helperOnly = state.me.role === "helper";
+  $$('[data-view="photos"], [data-view="streak"], [data-view="sounds"], [data-view="games"], .call-button, #newPostButton').forEach((element) => {
+    element.classList.toggle("hidden", helperOnly);
+  });
   loadUsers();
+  if (!helperOnly) loadPosts();
   connectSocket();
+  const invitedRoom = new URLSearchParams(location.search).get("room");
+  if (invitedRoom) setTimeout(() => {
+    switchView("games");
+    joinGameRoom(invitedRoom);
+  }, 400);
 }
 
 async function boot() {
@@ -154,6 +198,7 @@ async function loadUsers() {
       updateChatHeader();
     }
     renderUsers();
+    populateSocialUsers();
   } catch (error) {
     toast(error.message);
   }
@@ -164,7 +209,9 @@ function renderUsers() {
   const users = state.users.filter((user) => user.username.toLocaleLowerCase("ar").includes(query));
   const list = $("#userList");
   list.replaceChildren();
-  $("#peopleCount").textContent = state.users.length ? `${state.users.length} أشخاص` : "";
+  $("#peopleCount").textContent = state.me.role === "developer" && state.users.length
+    ? `${state.users.length} أشخاص`
+    : "";
   $("#emptyUsers").classList.toggle("hidden", users.length !== 0);
 
   users.forEach((user) => {
@@ -173,7 +220,7 @@ function renderUsers() {
     button.className = `user-item${state.activeUser?.id === user.id ? " active" : ""}`;
 
     const avatar = document.createElement("div");
-    avatar.className = `avatar${user.is_admin ? " admin-avatar" : ""}`;
+    avatar.className = `avatar${["developer", "helper"].includes(user.role) ? " admin-avatar" : ""}`;
     setAvatar(avatar, user);
     const presence = document.createElement("i");
     presence.className = `avatar-presence${user.online ? " online" : ""}`;
@@ -186,10 +233,10 @@ function renderUsers() {
     const name = document.createElement("strong");
     name.textContent = user.username;
     top.append(name);
-    if (user.is_admin) {
+    if (["developer", "helper"].includes(user.role)) {
       const badge = document.createElement("span");
       badge.className = "dev-badge";
-      badge.textContent = "المطوّر";
+      badge.textContent = user.role === "developer" ? "المطوّر" : "روحي RR";
       top.append(badge);
     }
     const status = document.createElement("small");
@@ -207,6 +254,12 @@ function renderUsers() {
       muted.textContent = "🔕";
       muted.title = "مكتوم";
       button.append(muted);
+    }
+    if (user.streak_count) {
+      const streak = document.createElement("span");
+      streak.className = "streak-label";
+      streak.textContent = `🔥 ${user.streak_count}`;
+      button.append(streak);
     }
     button.addEventListener("click", () => openChat(user));
     list.append(button);
@@ -251,6 +304,7 @@ function updateChatHeader() {
   const status = $("#chatStatus");
   status.textContent = user.online ? "متصل الآن" : lastSeen(user.last_seen);
   status.classList.toggle("online", user.online);
+  $("#chatStreak").textContent = user.streak_count ? `🔥 ${user.streak_count} يوم` : "";
   $("#muteButton span:last-child").textContent = user.muted ? "إلغاء كتم الإشعارات" : "كتم الإشعارات";
   $("#blockButton span:last-child").textContent = user.blocked ? "إلغاء الحظر" : "حظر المستخدم";
   $("#messageInput").disabled = user.blocked;
@@ -270,7 +324,9 @@ function addMessage(message) {
   if (message.is_developer && !mine) {
     const label = document.createElement("div");
     label.className = "developer-label";
-    label.textContent = "✦ رسالة من المطوّر RR";
+    label.textContent = message.sender_role === "helper"
+      ? "✦ رسالة من روحي RR"
+      : "✦ رسالة من المطوّر RR";
     bubble.append(label);
   }
   const text = document.createElement("p");
@@ -303,6 +359,10 @@ $("#messageForm").addEventListener("submit", async (event) => {
       body: { recipient_id: state.activeUser.id, body },
     });
     addMessage(data.message);
+    if (Number.isInteger(data.message.streak_count)) {
+      state.activeUser.streak_count = data.message.streak_count;
+      updateChatHeader();
+    }
     $("#messageInput").value = "";
     resizeComposer();
     scrollMessages();
@@ -368,6 +428,23 @@ function connectSocket() {
       scrollMessages();
     }
   });
+  state.socket.on("user:avatar", ({ user_id, avatar_url }) => {
+    const user = state.users.find((item) => item.id === user_id);
+    if (user) {
+      if (avatar_url) user.avatar_url = avatar_url;
+      else delete user.avatar_url;
+      renderUsers();
+      if (state.activeUser?.id === user_id) {
+        state.activeUser = user;
+        updateChatHeader();
+      }
+    }
+    if (state.me?.id === user_id) {
+      if (avatar_url) state.me.avatar_url = avatar_url;
+      else delete state.me.avatar_url;
+      refreshMyAvatar();
+    }
+  });
   state.socket.on("presence:update", ({ user_id, online }) => {
     const user = state.users.find((item) => item.id === user_id);
     if (user) {
@@ -400,7 +477,180 @@ function connectSocket() {
       toast(enabled ? "تم كتم حسابك من إرسال الرسائل" : "تم إلغاء كتم حسابك");
     }
   });
+  state.socket.on("helper-request:reviewed", ({ status }) => {
+    toast(status === "approved" ? "وافق المطوّر على طلب المراسلة" : "رفض المطوّر طلب المراسلة");
+  });
+  state.socket.on("helper-request:new", ({ target_name }) => {
+    toast(`طلب مراسلة جديد للشخص: ${target_name}`);
+    if (!$("#adminModal").classList.contains("hidden")) loadApprovalRequests();
+  });
+  state.socket.on("post:new", () => {
+    if (!$("#photosPane").classList.contains("hidden")) loadPosts();
+  });
+  state.socket.on("social:streak-new", () => {
+    if (!$("#streakPane").classList.contains("hidden")) loadStreakFeed();
+  });
+  state.socket.on("social:room-updated", ({ code }) => {
+    if (state.activeRoom?.code === code) refreshActiveRoom();
+    else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
+  });
+  state.socket.on("room-updated", (room) => {
+    if (state.activeRoom?.id === room.id) refreshActiveRoom();
+    else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
+  });
+  state.socket.on("room-chat-new", (message) => {
+    if (state.activeRoom?.id === message.room_id) refreshActiveRoom();
+  });
+  state.socket.on("call:offer", incomingCall);
+  state.socket.on("call:answer", async (data) => {
+    if (!state.peer || data.user_id !== state.callUserId) return;
+    await state.peer.setRemoteDescription(data.answer);
+    $("#callStatus").textContent = "متصل";
+  });
+  state.socket.on("call:ice", async (data) => {
+    if (!state.peer || data.user_id !== state.callUserId || !data.candidate) return;
+    try { await state.peer.addIceCandidate(data.candidate); } catch {}
+  });
+  state.socket.on("call:end", () => endCall(false));
+  state.socket.on("call:decline", () => {
+    toast("تم رفض المكالمة");
+    endCall(false);
+  });
 }
+
+function createPeer(recipientId) {
+  const peer = new RTCPeerConnection({
+    iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+  });
+  peer.onicecandidate = ({ candidate }) => {
+    if (candidate) state.socket.emit("call:ice", { recipient_id: recipientId, candidate });
+  };
+  peer.ontrack = (event) => {
+    $("#remoteVideo").srcObject = event.streams[0];
+    $("#callStatus").textContent = "متصل";
+  };
+  peer.onconnectionstatechange = () => {
+    if (["failed", "closed", "disconnected"].includes(peer.connectionState)) endCall(false);
+  };
+  state.peer = peer;
+  return peer;
+}
+
+async function getCallMedia(video) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video });
+  state.localStream = stream;
+  $("#localVideo").srcObject = stream;
+  $("#localVideo").classList.toggle("hidden", !video);
+  $("#remoteVideo").classList.toggle("hidden", !video);
+  $("#toggleCamera").classList.toggle("hidden", !video);
+  return stream;
+}
+
+function showCall(user, status) {
+  $("#callModal").classList.remove("hidden");
+  $("#callName").textContent = user?.username || "مكالمة RR";
+  $("#callStatus").textContent = status;
+  setAvatar($("#callAvatar"), user || { username: "R", role: "user" });
+}
+
+async function startCall(video) {
+  if (!state.activeUser || !state.socket?.connected) {
+    toast("اختر شخصًا متصلًا أولاً");
+    return;
+  }
+  state.callUserId = state.activeUser.id;
+  state.callType = video ? "video" : "audio";
+  $("#acceptCall").classList.add("hidden");
+  showCall(state.activeUser, "جارٍ الاتصال...");
+  try {
+    const stream = await getCallMedia(video);
+    const peer = createPeer(state.callUserId);
+    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+    state.socket.emit("call:offer", {
+      recipient_id: state.callUserId,
+      offer,
+      video,
+    });
+  } catch (error) {
+    toast(error.name === "NotAllowedError" ? "يجب السماح بالكاميرا والميكروفون" : "تعذّر بدء المكالمة");
+    endCall(false);
+  }
+}
+
+function incomingCall(data) {
+  if (state.peer || state.pendingOffer) {
+    state.socket.emit("call:decline", { recipient_id: data.user_id });
+    return;
+  }
+  state.callUserId = data.user_id;
+  state.callType = data.video ? "video" : "audio";
+  state.pendingOffer = data.offer;
+  const caller = state.users.find((user) => user.id === data.user_id) || {
+    id: data.user_id,
+    username: data.username,
+    role: "user",
+  };
+  showCall(caller, data.video ? "مكالمة فيديو واردة" : "مكالمة صوتية واردة");
+  $("#acceptCall").classList.remove("hidden");
+}
+
+async function acceptIncomingCall() {
+  if (!state.pendingOffer) return;
+  $("#acceptCall").classList.add("hidden");
+  try {
+    const stream = await getCallMedia(state.callType === "video");
+    const peer = createPeer(state.callUserId);
+    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    await peer.setRemoteDescription(state.pendingOffer);
+    const answer = await peer.createAnswer();
+    await peer.setLocalDescription(answer);
+    state.socket.emit("call:answer", { recipient_id: state.callUserId, answer });
+    state.pendingOffer = null;
+    $("#callStatus").textContent = "متصل";
+  } catch {
+    toast("تعذّر قبول المكالمة");
+    endCall(true);
+  }
+}
+
+function endCall(notify = true) {
+  if (notify && state.callUserId && state.socket?.connected) {
+    state.socket.emit(
+      state.pendingOffer ? "call:decline" : "call:end",
+      { recipient_id: state.callUserId },
+    );
+  }
+  state.localStream?.getTracks().forEach((track) => track.stop());
+  state.peer?.close();
+  state.peer = null;
+  state.localStream = null;
+  state.pendingOffer = null;
+  state.callUserId = null;
+  $("#remoteVideo").srcObject = null;
+  $("#localVideo").srcObject = null;
+  $("#callModal").classList.add("hidden");
+}
+
+$("#voiceCallButton").addEventListener("click", () => startCall(false));
+$("#videoCallButton").addEventListener("click", () => startCall(true));
+$("#acceptCall").addEventListener("click", acceptIncomingCall);
+$("#declineCall").addEventListener("click", () => endCall(true));
+$("#toggleMic").addEventListener("click", () => {
+  const track = state.localStream?.getAudioTracks()[0];
+  if (track) {
+    track.enabled = !track.enabled;
+    $("#toggleMic").classList.toggle("active", !track.enabled);
+  }
+});
+$("#toggleCamera").addEventListener("click", () => {
+  const track = state.localStream?.getVideoTracks()[0];
+  if (track) {
+    track.enabled = !track.enabled;
+    $("#toggleCamera").classList.toggle("active", !track.enabled);
+  }
+});
 
 $("#userSearch").addEventListener("input", renderUsers);
 $("#mobileBack").addEventListener("click", () => $("#appView").classList.remove("chat-open"));
@@ -439,6 +689,36 @@ $("#blockButton").addEventListener("click", async () => {
   }
 });
 
+$("#myAvatar").addEventListener("click", () => $("#avatarInput").click());
+$("#changeAvatar").addEventListener("click", () => $("#avatarInput").click());
+$("#avatarInput").addEventListener("change", async () => {
+  const file = $("#avatarInput").files[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append("avatar", file);
+  try {
+    const data = await api("/api/me/avatar", { method: "POST", body: form });
+    state.me = { ...state.me, ...data.user };
+    refreshMyAvatar();
+    toast("تم تغيير صورة الحساب");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    $("#avatarInput").value = "";
+  }
+});
+$("#removeAvatar").addEventListener("click", async () => {
+  try {
+    const data = await api("/api/me/avatar", { method: "DELETE" });
+    state.me = { ...state.me, ...data.user };
+    delete state.me.avatar_url;
+    refreshMyAvatar();
+    toast("تمت إزالة صورة الحساب");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
 $("#logoutButton").addEventListener("click", async () => {
   try {
     await api("/api/logout", { method: "POST" });
@@ -462,9 +742,18 @@ async function loadAdminUsers() {
   try {
     const data = await api("/api/admin/users");
     const users = data.users;
-    $("#statUsers").textContent = users.length;
-    $("#statOnline").textContent = users.filter((user) => user.online).length;
-    $("#statBanned").textContent = users.filter((user) => user.is_banned).length;
+    $("#adminStats").classList.toggle("hidden", !data.can_manage);
+    $("#auditSection").classList.toggle("hidden", !data.can_manage);
+    $("#approvalSection").classList.toggle("hidden", !data.can_manage);
+    $("#helperRequestButton").classList.toggle("hidden", data.can_manage);
+    $("#adminTitle").textContent = data.can_manage ? "لوحة المطوّر" : "رسائل روحي RR";
+    if (data.can_manage) {
+      $("#statUsers").textContent = users.length;
+      $("#statOnline").textContent = users.filter((user) => user.online).length;
+      $("#statBanned").textContent = users.filter((user) => user.is_banned).length;
+      loadAuditLogs();
+      loadApprovalRequests();
+    }
 
     const recipients = users.filter((user) => user.id !== state.me.id && !user.is_banned);
     const select = $("#adminRecipient");
@@ -473,8 +762,10 @@ async function loadAdminUsers() {
       const option = document.createElement("option");
       option.value = user.id;
       option.textContent = user.username;
+      option.dataset.role = user.role;
       select.append(option);
     });
+    updateHelperRequestVisibility();
 
     const list = $("#adminUsers");
     list.replaceChildren();
@@ -486,23 +777,136 @@ async function loadAdminUsers() {
       setAvatar(avatar, user);
       const details = document.createElement("div");
       const name = document.createElement("strong");
-      name.textContent = `${user.username}${user.is_admin ? " — المطوّر" : ""}`;
+      name.textContent = `${user.username}${user.role !== "user" ? ` — ${user.role_label}` : ""}`;
       const info = document.createElement("small");
-      info.textContent = `${user.online ? "متصل" : "غير متصل"} • ${new Date(user.created_at).toLocaleDateString("ar")} • ${user.registration_ip || "—"}`;
+      info.textContent = data.can_manage
+        ? `${user.online ? "متصل" : "غير متصل"} • ${new Date(user.created_at).toLocaleDateString("ar")} • ${user.registration_ip || "—"}`
+        : (user.online ? "متصل الآن" : "غير متصل");
       details.append(name, info);
       row.append(avatar, details);
-      if (!user.is_admin) {
+      if (data.can_manage && user.role === "user") {
         const actions = document.createElement("div");
         actions.className = "admin-actions";
         const mute = adminActionButton(user, "mute", user.is_chat_muted ? "إلغاء الكتم" : "كتم");
         const ban = adminActionButton(user, "ban", user.is_banned ? "إلغاء التبنيد" : "تبنيد");
+        const reset = document.createElement("button");
+        reset.type = "button";
+        reset.textContent = "كلمة مرور جديدة";
+        reset.addEventListener("click", () => resetUserPassword(user));
+        const support = document.createElement("button");
+        support.type = "button";
+        support.textContent = "دخول للمساعدة";
+        support.addEventListener("click", () => impersonateUser(user));
         if (user.is_chat_muted) mute.classList.add("active");
         if (user.is_banned) ban.classList.add("active");
-        actions.append(mute, ban);
+        actions.append(mute, ban, reset, support);
         row.append(actions);
       }
       list.append(row);
     });
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function updateHelperRequestVisibility() {
+  if (state.me.role !== "helper") return;
+  const selectedRole = $("#adminRecipient").selectedOptions[0]?.dataset.role;
+  $("#helperRequestButton").classList.toggle("hidden", selectedRole !== "user");
+}
+
+$("#adminRecipient").addEventListener("change", updateHelperRequestVisibility);
+
+async function resetUserPassword(user) {
+  const password = window.prompt(`اكتب كلمة مرور جديدة لحساب ${user.username} (8 أحرف على الأقل):`);
+  if (!password) return;
+  try {
+    await api(`/api/admin/users/${user.id}/reset-password`, {
+      method: "POST",
+      body: { password },
+    });
+    toast("تم تعيين كلمة المرور الجديدة");
+    loadAuditLogs();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function impersonateUser(user) {
+  if (!window.confirm(`الدخول إلى حساب ${user.username} بوضع المساعدة؟ سيتم تسجيل العملية.`)) return;
+  try {
+    const data = await api(`/api/admin/users/${user.id}/impersonate`, { method: "POST" });
+    state.csrf = data.csrf_token;
+    location.reload();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function loadAuditLogs() {
+  try {
+    const data = await api("/api/admin/audit");
+    const container = $("#auditLogs");
+    container.replaceChildren();
+    data.logs.forEach((log) => {
+      const row = document.createElement("div");
+      row.className = "audit-log";
+      const action = document.createElement("span");
+      action.textContent = `${log.actor_name}: ${log.action}${log.target_name ? ` — ${log.target_name}` : ""}`;
+      const date = document.createElement("time");
+      date.textContent = new Date(log.created_at).toLocaleString("ar");
+      row.append(action, date);
+      container.append(row);
+    });
+  } catch {}
+}
+
+async function loadApprovalRequests() {
+  try {
+    const data = await api("/api/admin/message-requests");
+    const container = $("#approvalRequests");
+    container.replaceChildren();
+    const pending = data.requests.filter((request) => request.status === "pending");
+    if (!pending.length) {
+      const empty = document.createElement("small");
+      empty.textContent = "لا توجد طلبات معلقة";
+      container.append(empty);
+      return;
+    }
+    pending.forEach((request) => {
+      const row = document.createElement("div");
+      row.className = "approval-request";
+      const details = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = request.helper_name;
+      const target = document.createElement("small");
+      target.textContent = `يريد مراسلة: ${request.target_name}`;
+      details.append(title, target);
+      const actions = document.createElement("div");
+      actions.className = "approval-actions";
+      const approve = document.createElement("button");
+      approve.className = "approve";
+      approve.textContent = "موافقة";
+      approve.addEventListener("click", () => decideApproval(request.id, "approve"));
+      const reject = document.createElement("button");
+      reject.className = "reject";
+      reject.textContent = "رفض";
+      reject.addEventListener("click", () => decideApproval(request.id, "reject"));
+      actions.append(approve, reject);
+      row.append(details, actions);
+      container.append(row);
+    });
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function decideApproval(requestId, decision) {
+  try {
+    await api(`/api/admin/message-requests/${requestId}/${decision}`, { method: "POST" });
+    toast(decision === "approve" ? "تم السماح بالمراسلة" : "تم رفض الطلب");
+    loadApprovalRequests();
+    loadAuditLogs();
   } catch (error) {
     toast(error.message);
   }
@@ -544,6 +948,1131 @@ $("#adminSend").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
+
+$("#helperRequestButton").addEventListener("click", async () => {
+  const targetId = Number($("#adminRecipient").value);
+  const targetName = $("#adminRecipient").selectedOptions[0]?.textContent;
+  if (!targetId) {
+    toast("اختر الشخص المطلوب");
+    return;
+  }
+  try {
+    const data = await api("/api/helper/message-requests", {
+      method: "POST",
+      body: { target_id: targetId },
+    });
+    toast(`تم إرسال طلب لمراسلة ${data.target_name || targetName}`);
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+function switchView(view) {
+  const panes = {
+    photos: $("#photosPane"),
+    streak: $("#streakPane"),
+    sounds: $("#soundsPane"),
+    games: $("#gamesPane"),
+  };
+  const featureViews = ["streak", "sounds", "games"];
+  Object.entries(panes).forEach(([name, pane]) => pane.classList.toggle("hidden", name !== view));
+  $("#chatPane").classList.toggle("hidden", Object.prototype.hasOwnProperty.call(panes, view));
+  $("#appView").classList.toggle("photos-open", view === "photos");
+  $("#appView").classList.toggle("feature-open", featureViews.includes(view));
+  if (view === "chats") {
+    $("#appView").classList.remove("chat-open", "photos-open", "feature-open");
+    $("#chatPane").classList.remove("hidden");
+  }
+  $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+  if (view === "photos") loadPosts();
+  if (view !== "streak") resetStreakComposer();
+  if (view === "streak") loadStreakFeed();
+  if (view === "sounds") loadSounds();
+  if (view === "games") loadGameRooms();
+}
+
+$$("[data-view]").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
+
+$("#newPostButton").addEventListener("click", () => $("#postComposer").classList.toggle("hidden"));
+$("#cancelPost").addEventListener("click", resetPostComposer);
+$("#postImage").addEventListener("change", () => {
+  const file = $("#postImage").files[0];
+  if (!file) return;
+  $("#postPreview").src = URL.createObjectURL(file);
+  $("#postPreviewWrap").classList.remove("hidden");
+});
+
+$$("[data-filter]").forEach((button) => button.addEventListener("click", () => {
+  state.selectedFilter = button.dataset.filter;
+  $$("[data-filter]").forEach((item) => item.classList.toggle("active", item === button));
+  $("#postPreview").className = `filter-${state.selectedFilter}`;
+}));
+
+function resetPostComposer() {
+  $("#postComposer").classList.add("hidden");
+  $("#postImage").value = "";
+  $("#postCaption").value = "";
+  $("#postPreview").src = "";
+  $("#postPreviewWrap").classList.add("hidden");
+  state.selectedFilter = "none";
+  $$("[data-filter]").forEach((item) => item.classList.toggle("active", item.dataset.filter === "none"));
+}
+
+$("#publishPost").addEventListener("click", async () => {
+  const file = $("#postImage").files[0];
+  if (!file) {
+    toast("اختر صورة أولاً");
+    return;
+  }
+  const data = new FormData();
+  data.append("image", file);
+  data.append("caption", $("#postCaption").value);
+  data.append("filter", state.selectedFilter);
+  $("#publishPost").disabled = true;
+  try {
+    await api("/api/posts", { method: "POST", body: data });
+    resetPostComposer();
+    await loadPosts();
+    toast("تم نشر الصورة");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    $("#publishPost").disabled = false;
+  }
+});
+
+async function loadPosts() {
+  if (!state.me) return;
+  try {
+    const data = await api("/api/posts");
+    renderPosts(data.posts);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function renderPosts(posts) {
+  const feed = $("#postsFeed");
+  feed.replaceChildren();
+  $("#emptyPosts").classList.toggle("hidden", posts.length !== 0);
+  posts.forEach((post) => {
+    const card = document.createElement("article");
+    card.className = "post-card";
+    const head = document.createElement("div");
+    head.className = "post-card-head";
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    setAvatar(avatar, { username: post.username, role: post.role, avatar_url: post.avatar_url });
+    const meta = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = post.username;
+    const date = document.createElement("small");
+    date.textContent = new Date(post.created_at).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" });
+    meta.append(name, date);
+    head.append(avatar, meta);
+    if (post.user_id === state.me.id || state.me.role === "developer") {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "حذف";
+      remove.addEventListener("click", async () => {
+        try {
+          await api(`/api/posts/${post.id}`, { method: "DELETE" });
+          loadPosts();
+        } catch (error) {
+          toast(error.message);
+        }
+      });
+      head.append(remove);
+    }
+    const image = document.createElement("img");
+    image.src = `/api/uploads/${encodeURIComponent(post.image_name)}`;
+    image.alt = post.caption || `صورة ${post.username}`;
+    image.className = `filter-${post.filter_name}`;
+    card.append(head, image);
+    if (post.caption) {
+      const caption = document.createElement("p");
+      caption.textContent = post.caption;
+      card.append(caption);
+    }
+    feed.append(card);
+  });
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  state.installPrompt = event;
+  $("#installButton").classList.remove("hidden");
+});
+
+$("#installButton").addEventListener("click", async () => {
+  if (!state.installPrompt) {
+    toast("من قائمة المتصفح اختر «إضافة إلى الشاشة الرئيسية»");
+    return;
+  }
+  state.installPrompt.prompt();
+  await state.installPrompt.userChoice;
+  state.installPrompt = null;
+  $("#installButton").classList.add("hidden");
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/static/service-worker.js").catch(() => {}));
+}
+
+$("#stopSupport").addEventListener("click", async () => {
+  try {
+    const data = await api("/api/admin/stop-impersonating", { method: "POST" });
+    state.csrf = data.csrf_token;
+    location.reload();
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+function populateSocialUsers() {
+  const selects = [$("#streakRecipients"), $("#shortcutMembers")];
+  selects.forEach((select) => {
+    const selected = new Set([...select.selectedOptions].map((option) => Number(option.value)));
+    select.replaceChildren();
+    state.users.filter((user) => user.role === "user").forEach((user) => {
+      const option = document.createElement("option");
+      option.value = user.id;
+      option.textContent = user.username;
+      option.selected = selected.has(user.id);
+      select.append(option);
+    });
+  });
+  renderSnapPeople();
+}
+
+$("#newStreakButton").addEventListener("click", openSnap);
+$("#cancelStreak").addEventListener("click", resetStreakComposer);
+$("#captureNowButton").addEventListener("click", captureSnap);
+$("#flipCameraButton").addEventListener("click", async () => {
+  state.snapFacing = state.snapFacing === "environment" ? "user" : "environment";
+  try { await startSnapCamera(); } catch { toast("تعذّر قلب الكاميرا"); }
+});
+$("#retakeSnap").addEventListener("click", async () => {
+  state.socialMediaFile = null;
+  stopSnapAudio();
+  try { await startSnapCamera(); } catch { toast("اسمح باستخدام الكاميرا أو اختر من الصور"); }
+});
+$("#openSoundSheet").addEventListener("click", () => {
+  $("#snapSendSheet").classList.add("hidden");
+  $("#snapSoundSheet").classList.toggle("hidden");
+});
+$("#openSendSheet").addEventListener("click", () => {
+  $("#snapSoundSheet").classList.add("hidden");
+  renderSnapPeople();
+  $("#snapSendSheet").classList.remove("hidden");
+});
+$("#clearSnapSound").addEventListener("click", () => chooseSnapSound(null));
+$("#pickMediaButton").addEventListener("click", () => {
+  state.socialOrigin = "gallery";
+  $("#streakMediaInput").removeAttribute("capture");
+  $("#streakMediaInput").accept = "image/*,video/*";
+  $("#streakMediaInput").click();
+});
+$("#streakMediaInput").addEventListener("change", () => {
+  const file = $("#streakMediaInput").files[0];
+  if (!file) return;
+  state.socialOrigin = "gallery";
+  setSocialMedia(file);
+});
+
+async function openSnap() {
+  $("#streakComposer").classList.remove("hidden");
+  $("#snapSoundSheet").classList.add("hidden");
+  $("#snapSendSheet").classList.add("hidden");
+  chooseSnapSound(null);
+  state.socialMediaFile = null;
+  state.socialOrigin = "camera";
+  loadSounds();
+  try {
+    await startSnapCamera();
+  } catch {
+    toast("اسمح باستخدام الكاميرا، أو اختر الصورة من الصور");
+  }
+}
+
+async function startSnapCamera() {
+  stopSnapCamera();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: state.snapFacing } },
+      audio: false,
+    });
+  } catch {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  }
+  state.snapStream = stream;
+  const camera = $("#snapCamera");
+  camera.srcObject = stream;
+  camera.classList.remove("hidden");
+  $("#snapStill").classList.add("hidden");
+  $("#snapPlayback").classList.add("hidden");
+  $("#snapCaptureBar").classList.remove("hidden");
+  $("#snapReviewBar").classList.add("hidden");
+  await camera.play();
+}
+
+function stopSnapCamera() {
+  state.snapStream?.getTracks().forEach((track) => track.stop());
+  state.snapStream = null;
+  const camera = $("#snapCamera");
+  if (camera) camera.srcObject = null;
+}
+
+function captureSnap() {
+  const camera = $("#snapCamera");
+  if (!state.snapStream || !camera.videoWidth) {
+    toast("الكاميرا غير جاهزة. اختر من الصور أو اسمح بالكاميرا");
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = camera.videoWidth;
+  canvas.height = camera.videoHeight;
+  canvas.getContext("2d").drawImage(camera, 0, 0);
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    state.socialOrigin = "camera";
+    setSocialMedia(new File([blob], `snap-${Date.now()}.jpg`, { type: "image/jpeg" }));
+  }, "image/jpeg", 0.92);
+}
+
+function setSocialMedia(file) {
+  state.socialMediaFile = file;
+  stopSnapCamera();
+  const url = URL.createObjectURL(file);
+  const still = $("#snapStill");
+  const playback = $("#snapPlayback");
+  if (file.type.startsWith("video/")) {
+    still.classList.add("hidden");
+    playback.classList.remove("hidden");
+    playback.src = url;
+    playback.play().catch(() => {});
+  } else {
+    playback.pause();
+    playback.classList.add("hidden");
+    still.classList.remove("hidden");
+    still.src = url;
+  }
+  $("#snapCamera").classList.add("hidden");
+  $("#snapCaptureBar").classList.add("hidden");
+  $("#snapReviewBar").classList.remove("hidden");
+}
+
+function chooseSnapSound(sound) {
+  $("#streakSound").value = sound ? String(sound.id) : "";
+  $("#snapSoundName").textContent = sound ? sound.name : "بدون صوت";
+  $("#openSoundSheet").textContent = sound ? sound.name : "صوت";
+  $$("#snapSoundList .snap-sound").forEach((button) => button.classList.toggle("active", button.dataset.id === String(sound?.id || "")));
+  stopSnapAudio();
+  if (sound?.audio_url) {
+    state.snapAudio = new Audio(sound.audio_url);
+    state.snapAudio.loop = true;
+    state.snapAudio.play().catch(() => {});
+  }
+  $("#snapSoundSheet").classList.add("hidden");
+}
+
+function stopSnapAudio() {
+  state.snapAudio?.pause();
+  state.snapAudio = null;
+}
+
+function renderSnapSounds() {
+  const list = $("#snapSoundList");
+  if (!list) return;
+  list.replaceChildren();
+  (state.librarySounds || []).forEach((sound) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "snap-sound";
+    button.dataset.id = sound.id;
+    button.textContent = sound.creator_name ? `${sound.name} • ${sound.creator_name}` : sound.name;
+    button.addEventListener("click", () => chooseSnapSound(sound));
+    list.append(button);
+  });
+  if (!(state.librarySounds || []).length) {
+    const empty = document.createElement("p");
+    empty.textContent = "لا توجد أصوات بعد. أنشئ صوتًا من صفحة الأصوات.";
+    list.append(empty);
+  }
+}
+
+function renderSnapPeople() {
+  const box = $("#snapPeople");
+  const select = $("#streakRecipients");
+  if (!box || !select) return;
+  box.replaceChildren();
+  [...select.options].forEach((option) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = option.selected ? "active" : "";
+    chip.textContent = option.textContent;
+    chip.addEventListener("click", () => {
+      option.selected = !option.selected;
+      chip.classList.toggle("active", option.selected);
+      if (option.selected) $("#globalStreak").checked = false;
+    });
+    box.append(chip);
+  });
+}
+
+async function toggleAudioRecording(button, onComplete) {
+  if (state.recorder?.state === "recording") {
+    state.recorder.stop();
+    button.textContent = button.dataset.idleText || "بدء التسجيل";
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.recordedChunks = [];
+    const recorder = new MediaRecorder(stream);
+    state.recorder = recorder;
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) state.recordedChunks.push(event.data);
+    };
+    recorder.onstop = () => {
+      stream.getTracks().forEach((track) => track.stop());
+      const blob = new Blob(state.recordedChunks, { type: recorder.mimeType || "audio/webm" });
+      onComplete(new File([blob], `rr-voice-${Date.now()}.webm`, { type: blob.type }));
+      state.recorder = null;
+    };
+    button.dataset.idleText = button.textContent;
+    button.textContent = "إيقاف وحفظ التسجيل";
+    recorder.start();
+  } catch {
+    toast("يجب السماح باستخدام الميكروفون");
+  }
+}
+
+function resetStreakComposer() {
+  stopSnapCamera();
+  stopSnapAudio();
+  $("#snapPlayback")?.pause();
+  $("#streakComposer")?.classList.add("hidden");
+  if ($("#streakMediaInput")) $("#streakMediaInput").value = "";
+  if ($("#streakCaption")) $("#streakCaption").value = "";
+  if ($("#globalStreak")) $("#globalStreak").checked = false;
+  if ($("#streakSound")) $("#streakSound").value = "";
+  if ($("#snapSoundName")) $("#snapSoundName").textContent = "بدون صوت";
+  state.socialMediaFile = null;
+  state.socialOrigin = "gallery";
+}
+
+$("#sendStreak").addEventListener("click", async () => {
+  if (!state.socialMediaFile) {
+    toast("صوّر أو اختر ملفًا أولاً");
+    return;
+  }
+  const recipients = [...$("#streakRecipients").selectedOptions].map((option) => Number(option.value));
+  if (!$("#globalStreak").checked && !recipients.length) {
+    toast("اختر مستلمًا أو فعّل الستريك العام");
+    return;
+  }
+  const form = new FormData();
+  form.append("media", state.socialMediaFile);
+  form.append("recipients", JSON.stringify(recipients));
+  form.append("audience", $("#globalStreak").checked ? "global" : "direct");
+  form.append("origin", state.socialOrigin);
+  form.append("caption", $("#streakCaption").value);
+  form.append("sound_id", $("#streakSound").value);
+  $("#sendStreak").disabled = true;
+  try {
+    await api("/api/social/streaks", { method: "POST", body: form });
+    resetStreakComposer();
+    loadStreakFeed();
+    toast("تم إرسال الستريك");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    $("#sendStreak").disabled = false;
+  }
+});
+
+$$("[data-streak-feed]").forEach((button) => button.addEventListener("click", () => {
+  $$("[data-streak-feed]").forEach((item) => item.classList.toggle("active", item === button));
+  loadStreakFeed(button.dataset.streakFeed);
+}));
+
+async function loadStreakFeed(feed = document.querySelector("[data-streak-feed].active")?.dataset.streakFeed || "mine") {
+  try {
+    const data = await api(`/api/social/streaks?feed=${encodeURIComponent(feed)}`);
+    const items = data.items || data.streaks || data.posts || [];
+    renderStreakFeed(feed === "global" ? items.filter((item) => item.audience === "global") : items);
+  } catch (error) {
+    if (!String(error.message).includes("404")) toast(error.message);
+  }
+}
+
+function renderStreakFeed(items) {
+  const container = $("#streakFeed");
+  container.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-posts";
+    empty.textContent = "لا توجد ستريكات بعد";
+    container.append(empty);
+    return;
+  }
+  items.forEach((item) => {
+    const card = document.createElement("article");
+    card.className = "streak-card";
+    const head = document.createElement("div");
+    head.className = "streak-card-head";
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    setAvatar(avatar, {
+      username: item.username || item.sender_name,
+      role: item.role || item.sender_role || "user",
+      avatar_url: item.avatar_url,
+    });
+    const meta = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = item.username || item.sender_name;
+    const sent = document.createElement("small");
+    sent.textContent = new Date(item.created_at || item.sent_at).toLocaleString("ar");
+    meta.append(name, sent);
+    const origin = document.createElement("span");
+    origin.className = "streak-origin";
+    origin.textContent = item.origin === "camera" ? "مباشر • وقت الإرسال" : "من الصور";
+    head.append(avatar, meta, origin);
+    card.append(head);
+    const url = item.media_url || item.url || `/api/social/media/${encodeURIComponent(item.filename || item.media_name)}`;
+    let media;
+    const kind = item.kind || item.media_type || "";
+    if (kind.startsWith("image") || kind === "photo") media = document.createElement("img");
+    else if (kind.startsWith("video") || kind === "video") {
+      media = document.createElement("video"); media.controls = true; media.playsInline = true;
+    } else {
+      media = document.createElement("audio"); media.controls = true;
+    }
+    media.src = url;
+    card.append(media);
+    if (item.sound_url) {
+      const sound = document.createElement("span");
+      sound.className = "streak-origin";
+      sound.textContent = item.sound_name ? `♫ ${item.sound_name}` : "♫ صوت";
+      head.append(sound);
+      media.addEventListener("click", () => {
+        if (state.feedAudio && state.feedAudio !== card.audio) state.feedAudio.pause();
+        if (!card.audio) {
+          card.audio = new Audio(item.sound_url);
+          card.audio.loop = true;
+        }
+        if (card.audio.paused) card.audio.play();
+        else card.audio.pause();
+        state.feedAudio = card.audio;
+      });
+    }
+    if (item.caption) {
+      const caption = document.createElement("p");
+      caption.textContent = item.caption;
+      card.append(caption);
+    }
+    container.append(card);
+  });
+}
+
+$("#shortcutSelect").addEventListener("change", () => {
+  const shortcut = state.shortcuts?.find((item) => item.id === Number($("#shortcutSelect").value));
+  if (!shortcut) return;
+  const members = new Set(
+    (shortcut.member_ids || shortcut.members || []).map((member) =>
+      typeof member === "object" ? Number(member.id) : Number(member),
+    ),
+  );
+  [...$("#streakRecipients").options].forEach((option) => { option.selected = members.has(Number(option.value)); });
+  $("#globalStreak").checked = false;
+  renderSnapPeople();
+});
+
+$("#newSoundButton").addEventListener("click", () => $("#soundComposer").classList.toggle("hidden"));
+$("#cancelSound").addEventListener("click", () => $("#soundComposer").classList.add("hidden"));
+$("#recordSoundButton").addEventListener("click", () =>
+  toggleAudioRecording($("#recordSoundButton"), (file) => {
+    state.recordedSoundFile = file;
+    toast("تم تسجيل الصوت، اكتب اسمه ثم احفظه");
+  }),
+);
+$("#saveSound").addEventListener("click", async () => {
+  const file = $("#soundFile").files[0] || state.recordedSoundFile;
+  const name = $("#soundName").value.trim();
+  if (!file || !name) {
+    toast("اختر أو سجّل صوتًا واكتب اسمه");
+    return;
+  }
+  const form = new FormData();
+  form.append("audio", file);
+  form.append("name", name);
+  form.append("creator_name", $("#soundCreator").value.trim());
+  form.append("visibility", $("#soundVisibility").value);
+  try {
+    await api("/api/social/sounds", { method: "POST", body: form });
+    $("#soundComposer").classList.add("hidden");
+    $("#soundFile").value = "";
+    state.recordedSoundFile = null;
+    $("#soundName").value = "";
+    $("#soundCreator").value = "";
+    loadSounds();
+    toast("تم حفظ الصوت");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+$$("[data-sound-tab]").forEach((button) => button.addEventListener("click", () => {
+  $$("[data-sound-tab]").forEach((item) => item.classList.toggle("active", item === button));
+  loadSounds(button.dataset.soundTab);
+}));
+
+async function loadSounds(scope = document.querySelector("[data-sound-tab].active")?.dataset.soundTab || "public") {
+  try {
+    const [soundData, shortcutData] = await Promise.all([
+      api(`/api/social/sounds?scope=${encodeURIComponent(scope)}`),
+      api("/api/social/shortcuts"),
+    ]);
+    const allSounds = soundData.sounds || soundData.items || [];
+    state.librarySounds = allSounds;
+    const sounds = scope === "mine"
+      ? allSounds.filter((sound) => sound.owner_id === state.me.id)
+      : allSounds.filter((sound) => sound.visibility === "public");
+    renderSounds(sounds);
+    renderSnapSounds();
+    state.shortcuts = shortcutData.shortcuts || [];
+    renderShortcuts();
+    const soundSelect = $("#streakSound");
+    const current = soundSelect.value;
+    soundSelect.replaceChildren(new Option("بدون صوت", ""));
+    allSounds.forEach((sound) => soundSelect.append(new Option(sound.name, sound.id)));
+    soundSelect.value = current;
+  } catch (error) {
+    if (!String(error.message).includes("404")) toast(error.message);
+  }
+}
+
+function renderSounds(sounds) {
+  const container = $("#soundsList");
+  container.replaceChildren();
+  sounds.forEach((sound) => {
+    const card = document.createElement("article");
+    card.className = "sound-card";
+    const meta = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = sound.name;
+    const creator = document.createElement("small");
+    creator.textContent = sound.creator_name || sound.owner_name || "بدون اسم";
+    meta.append(name, creator);
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.src = sound.audio_url || sound.url || `/api/social/media/${encodeURIComponent(sound.filename)}`;
+    card.append(meta, audio);
+    container.append(card);
+  });
+}
+
+$("#manageShortcuts").addEventListener("click", () => $("#shortcutsPanel").classList.toggle("hidden"));
+$("#saveShortcut").addEventListener("click", async () => {
+  const name = $("#shortcutName").value.trim();
+  const memberIds = [...$("#shortcutMembers").selectedOptions].map((option) => Number(option.value));
+  if (!name || !memberIds.length) {
+    toast("اكتب اسم الاختصار واختر مستخدمًا واحدًا على الأقل");
+    return;
+  }
+  try {
+    await api("/api/social/shortcuts", { method: "POST", body: { name, members: memberIds } });
+    $("#shortcutName").value = "";
+    await loadSounds();
+    toast("تم حفظ الاختصار");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+function renderShortcuts() {
+  const select = $("#shortcutSelect");
+  select.replaceChildren(new Option("اختصار مستلمين", ""));
+  const list = $("#shortcutsList");
+  list.replaceChildren();
+  (state.shortcuts || []).forEach((shortcut) => {
+    select.append(new Option(shortcut.name, shortcut.id));
+    const row = document.createElement("div");
+    row.className = "audit-log";
+    const name = document.createElement("span");
+    name.textContent = `${shortcut.name} • ${(shortcut.member_ids || shortcut.members || []).length} مستخدم`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "حذف";
+    remove.addEventListener("click", async () => {
+      try {
+        await api(`/api/social/shortcuts/${shortcut.id}`, { method: "DELETE" });
+        loadSounds();
+      } catch (error) { toast(error.message); }
+    });
+    row.append(name, remove);
+    list.append(row);
+  });
+}
+
+$$("[data-game-type]").forEach((button) => button.addEventListener("click", async () => {
+  try {
+    const data = await api("/api/social/rooms", {
+      method: "POST",
+      body: {
+        name: `${gameName(button.dataset.gameType)} — ${state.me.username}`,
+        game_type: button.dataset.gameType,
+        visibility: $("#publicGameToggle").checked ? "public" : "private",
+      },
+    });
+    const roomData = await api(`/api/social/rooms/${data.id}`);
+    openGameRoom(roomData.room);
+  } catch (error) {
+    toast(error.message);
+  }
+}));
+$("#refreshGames").addEventListener("click", loadGameRooms);
+$("#leaveGame").addEventListener("click", () => {
+  state.activeRoom = null;
+  clearInterval(state.gameTimer);
+  $("#gameRoom").classList.add("hidden");
+  $("#gamesHome").classList.remove("hidden");
+  $("#balootRules").classList.add("hidden");
+  loadGameRooms();
+});
+$("#shareGame").addEventListener("click", async () => {
+  if (!state.activeRoom) return;
+  const url = new URL(location.href);
+  url.search = "";
+  url.searchParams.set("room", state.activeRoom.code);
+  try {
+    if (navigator.share) await navigator.share({ title: `لعبة ${gameName(state.activeRoom.game_type)} في RR`, url: url.toString() });
+    else {
+      await navigator.clipboard.writeText(url.toString());
+      toast("تم نسخ رابط دعوة اللعبة");
+    }
+  } catch (error) {
+    if (error.name !== "AbortError") toast("تعذّرت مشاركة اللعبة");
+  }
+});
+
+async function loadGameRooms() {
+  try {
+    const data = await api("/api/social/rooms");
+    const container = $("#publicRooms");
+    container.replaceChildren();
+    (data.rooms || []).forEach((room) => {
+      const card = document.createElement("article");
+      card.className = "room-card";
+      const title = document.createElement("strong");
+      title.textContent = gameName(room.game_type);
+      const details = document.createElement("small");
+      details.textContent = `${room.host_name || "غرفة عامة"} • ${room.player_count || room.players?.length || 1} لاعبين • ${room.code}`;
+      const join = document.createElement("button");
+      join.type = "button";
+      join.textContent = "دخول اللعبة";
+      join.addEventListener("click", () => joinGameRoom(room.id, room.code));
+      card.append(title, details, join);
+      container.append(card);
+    });
+    if (!(data.rooms || []).length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-posts";
+      empty.textContent = "لا توجد ألعاب عامة الآن. أنشئ أول لعبة.";
+      container.append(empty);
+    }
+  } catch (error) {
+    if (!String(error.message).includes("404")) toast(error.message);
+  }
+}
+
+function gameName(type) {
+  return { xo: "إكس أو", uno: "أونو", seenjeem: "سين جيم", baloot: "بلوت سعودي" }[type] || type;
+}
+
+async function joinGameRoom(idOrCode, knownCode = null) {
+  try {
+    let roomId = Number.isInteger(idOrCode) ? idOrCode : null;
+    if (roomId) {
+      await api(`/api/social/rooms/${roomId}/join`, {
+        method: "POST",
+        body: knownCode ? { code: knownCode } : {},
+      });
+    } else {
+      await api("/api/social/rooms/join", { method: "POST", body: { code: idOrCode } });
+      const rooms = await api("/api/social/rooms");
+      roomId = rooms.rooms.find((room) => room.code === String(idOrCode).toUpperCase())?.id;
+    }
+    if (!roomId) throw new Error("تعذّر العثور على غرفة اللعبة");
+    const data = await api(`/api/social/rooms/${roomId}`);
+    openGameRoom(data.room);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function openGameRoom(room) {
+  state.activeRoom = room;
+  $("#gamesHome").classList.add("hidden");
+  $("#gameRoom").classList.remove("hidden");
+  $("#gameRoomTitle").textContent = gameName(room.game_type);
+  $("#gameRoomCode").textContent = `رمز الغرفة: ${room.code}`;
+  renderGameRoom(room);
+}
+
+async function refreshActiveRoom() {
+  if (!state.activeRoom) return;
+  try {
+    const data = await api(`/api/social/rooms/${state.activeRoom.id}`);
+    openGameRoom(data.room || data);
+  } catch {}
+}
+
+function renderGameRoom(room) {
+  const lobby = $("#gameLobby");
+  lobby.replaceChildren();
+  (room.players || []).forEach((player) => {
+    const chip = document.createElement("span");
+    chip.className = "player-chip";
+    chip.textContent = `${player.username}${player.team ? ` • فريق ${player.team}` : ""}`;
+    lobby.append(chip);
+  });
+  const board = $("#gameBoard");
+  board.replaceChildren();
+  if (room.game_type === "xo") renderXO(room, board);
+  if (room.game_type === "uno") renderUNO(room, board);
+  if (room.game_type === "seenjeem") renderSeenJeem(room, board);
+  if (room.game_type === "baloot") renderBaloot(room, board);
+  renderGameMessages(room.messages || room.chat || []);
+}
+
+function renderXO(room, container) {
+  const stateData = room.state || {};
+  if (stateData.phase === "lobby") {
+    const start = document.createElement("button");
+    start.className = "primary-small";
+    start.textContent = "بدء إكس أو";
+    start.addEventListener("click", () => gameAction("start", {}));
+    container.append(start);
+  }
+  const status = document.createElement("p");
+  const turnPlayer = room.players.find((player) => player.id === stateData.turn);
+  const winnerPlayer = room.players.find((player) => player.id === stateData.winner);
+  status.textContent = stateData.winner
+    ? `الفائز: ${winnerPlayer?.username || (stateData.winner === "draw" ? "تعادل" : stateData.winner)}`
+    : `الدور: ${turnPlayer?.username || "بانتظار لاعب"}`;
+  const board = document.createElement("div");
+  board.className = "xo-board";
+  (stateData.board || Array(9).fill("")).forEach((value, index) => {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.textContent = value || "";
+    cell.disabled = Boolean(value || stateData.winner);
+    cell.addEventListener("click", () => gameAction("xo/move", { index }));
+    board.append(cell);
+  });
+  container.append(status, board);
+}
+
+function renderUNO(room, container) {
+  const game = room.state || {};
+  const table = document.createElement("div");
+  table.className = "uno-table";
+  const status = document.createElement("p");
+  const currentId = game.player_order?.[game.turn_index];
+  const current = room.players.find((player) => player.id === currentId);
+  const winner = room.players.find((player) => player.id === game.winner);
+  status.textContent = game.winner
+    ? `الفائز: ${winner?.username || game.winner}`
+    : `الدور: ${current?.username || "بانتظار بدء اللعبة"}`;
+  table.append(status);
+  if (!game.started) {
+    const start = document.createElement("button");
+    start.className = "primary-small";
+    start.textContent = "بدء أونو";
+    start.addEventListener("click", () => gameAction("start", {}));
+    table.append(start);
+  } else {
+    const discard = document.createElement("div");
+    discard.innerHTML = "<small>آخر ورقة</small><br>";
+    const topCard = Array.isArray(game.discard) ? game.discard[game.discard.length - 1] : game.discard;
+    if (topCard) discard.append(createUnoCard(topCard, false));
+    table.append(discard);
+    const hand = document.createElement("div");
+    hand.className = "uno-hand";
+    (game.your_hand || game.hand || []).forEach((card, index) => {
+      const element = createUnoCard(card, true);
+      element.addEventListener("click", async () => {
+        let color = null;
+        if (card.color === "wild") color = window.prompt("اختر اللون: red, blue, green, yellow", "red");
+        await gameAction("uno/play", { card_index: index, color });
+      });
+      hand.append(element);
+    });
+    const draw = document.createElement("button");
+    draw.className = "primary-small";
+    draw.textContent = "سحب ورقة";
+    draw.addEventListener("click", () => gameAction("uno/draw", {}));
+    table.append(hand, draw);
+  }
+  container.append(table);
+}
+
+function createUnoCard(card, interactive) {
+  const element = document.createElement(interactive ? "button" : "span");
+  element.type = interactive ? "button" : undefined;
+  element.className = `uno-card uno-${card.color || "wild"}`;
+  element.textContent = card.label || card.value || card.action || "?";
+  return element;
+}
+
+function seenQuestions() {
+  return [100, 200, 400, 600].flatMap((points) => [{ points, slot: 0 }, { points, slot: 1 }]);
+}
+
+function renderSeenJeem(room, container) {
+  const game = room.state || {};
+  const catalog = game.catalog || [];
+  const byName = new Map(catalog.map((item) => [item.name, item]));
+  const phase = game.phase || (game.started ? "playing" : "lobby");
+  if (phase === "lobby") {
+    const setup = document.createElement("div");
+    setup.className = "quiz-setup";
+    setup.innerHTML = `
+      <h3>إعداد سين جيم</h3>
+      <input id="teamOneName" placeholder="اسم الفريق الأول" value="الفريق الأول">
+      <input id="teamTwoName" placeholder="اسم الفريق الثاني" value="الفريق الثاني">
+      <p>اختر الفئات التي تريدها. كل فئة فيها سؤالان لـ 100 و200 و400 و600، والصعوبة تزيد مع النقاط.</p>
+      <div id="quizCategories" class="quiz-categories"></div>
+      <button id="startQuiz" class="primary-small" type="button">بدء اللعبة</button>`;
+    container.append(setup);
+    const holder = setup.querySelector("#quizCategories");
+    catalog.forEach((category) => {
+      const label = document.createElement("label");
+      label.className = "quiz-pick";
+      const image = document.createElement("img");
+      image.src = category.image;
+      image.alt = "";
+      const name = document.createElement("span");
+      name.textContent = category.name;
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = category.name;
+      label.append(image, name, checkbox);
+      holder.append(label);
+    });
+    setup.querySelector("#startQuiz").addEventListener("click", () => {
+      const categories = [...holder.querySelectorAll("input:checked")].map((input) => input.value);
+      if (!categories.length) {
+        toast("اختر فئة واحدة على الأقل");
+        return;
+      }
+      gameAction("seenjeem/setup", {
+        team_one: setup.querySelector("#teamOneName").value,
+        team_two: setup.querySelector("#teamTwoName").value,
+        categories,
+      });
+    });
+    return;
+  }
+  const teamOne = game.teams?.[0] || game.team_one || { name: "الفريق الأول", score: 0 };
+  const teamTwo = game.teams?.[1] || game.team_two || { name: "الفريق الثاني", score: 0 };
+  game.team_one = teamOne;
+  game.team_two = teamTwo;
+  const scores = document.createElement("h3");
+  scores.textContent = `${teamOne.name}: ${teamOne.score || 0} — ${teamTwo.name}: ${teamTwo.score || 0}`;
+  container.append(scores);
+  if (phase === "finished") {
+    const done = document.createElement("p");
+    const winner = game.winner === "draw" ? "تعادل" : game.teams?.[game.winner]?.name;
+    done.textContent = winner ? `انتهت اللعبة: ${winner}` : "انتهت اللعبة";
+    container.append(done);
+  }
+  if (game.active_question) {
+    renderActiveQuestion(room, game, container);
+    return;
+  }
+  if (phase !== "finished") {
+    const turn = document.createElement("p");
+    turn.textContent = `الدور: ${game.teams?.[game.turn]?.name || ""}`;
+    container.append(turn);
+  }
+  const board = document.createElement("div");
+  board.className = "quiz-board";
+  (game.categories || []).forEach((category) => {
+    const info = byName.get(category.name || category) || { name: category.name || category, questions: seenQuestions() };
+    const column = document.createElement("section");
+    column.className = "quiz-column";
+    const head = document.createElement("div");
+    head.className = "quiz-head";
+    if (info.image) {
+      const image = document.createElement("img");
+      image.src = info.image;
+      image.alt = "";
+      head.append(image);
+    }
+    const title = document.createElement("strong");
+    title.textContent = info.name;
+    head.append(title);
+    column.append(head);
+    (info.questions || seenQuestions()).forEach((question) => {
+      const key = `${info.name}:${question.points}:${question.slot || 0}`;
+      const used = (game.used || []).includes(key);
+      const button = document.createElement("button");
+      button.className = `quiz-cell${used ? " used" : ""}`;
+      button.textContent = question.points;
+      button.disabled = Boolean(used || phase === "finished");
+      button.addEventListener("click", () => gameAction("seenjeem/select", {
+        category: info.name,
+        points: question.points,
+        slot: question.slot || 0,
+      }));
+      column.append(button);
+    });
+    board.append(column);
+  });
+  container.append(board);
+}
+
+function renderActiveQuestion(room, game, container) {
+  const question = game.active_question;
+  const catalog = new Map((game.catalog || []).map((item) => [item.name, item]));
+  const card = document.createElement("div");
+  card.className = "question-card";
+  const imageSource = catalog.get(question.category)?.image;
+  if (imageSource) {
+    const image = document.createElement("img");
+    image.src = imageSource;
+    image.alt = "";
+    card.append(image);
+  }
+  const meta = document.createElement("p");
+  meta.textContent = `${question.category} • ${question.points} نقطة • ${question.passed ? "فرصة الفريق الثاني" : "فرصة الفريق الأول"}`;
+  const timer = document.createElement("div");
+  timer.className = "question-timer";
+  const text = document.createElement("h2");
+  text.textContent = question.question;
+  const answer = document.createElement("p");
+  answer.className = "hidden";
+  answer.textContent = `الإجابة: ${question.answer || "عند مضيف اللعبة"}`;
+  const reveal = document.createElement("button");
+  reveal.className = "secondary-button";
+  reveal.textContent = "إظهار الإجابة";
+  reveal.addEventListener("click", () => answer.classList.remove("hidden"));
+  const pass = document.createElement("button");
+  pass.className = "secondary-button";
+  pass.textContent = question.passed ? "انتقلت الفرصة، وللفريق الثاني 60 ثانية" : "تمرير للفريق الثاني";
+  pass.disabled = Boolean(question.passed);
+  pass.addEventListener("click", () => gameAction("seenjeem/pass", {}));
+  const controls = document.createElement("div");
+  controls.className = "composer-actions";
+  ["one", "two", "none"].forEach((team) => {
+    const button = document.createElement("button");
+    button.className = team === "none" ? "secondary-button" : "primary-small";
+    button.textContent = team === "one" ? game.team_one.name : team === "two" ? game.team_two.name : "لا أحد";
+    button.addEventListener("click", () => gameAction("seenjeem/resolve", {
+      team: team === "one" ? 0 : team === "two" ? 1 : null,
+    }));
+    controls.append(button);
+  });
+  card.append(meta, timer, text, answer, reveal, pass, controls);
+  container.append(card);
+  clearInterval(state.gameTimer);
+  const isHost = room.host?.id === state.me?.id;
+  state.gameTimer = setInterval(() => {
+    const remaining = Math.max(0, Math.ceil((new Date(question.deadline).getTime() - Date.now()) / 1000));
+    timer.textContent = `${remaining} ثانية`;
+    if (!remaining) {
+      clearInterval(state.gameTimer);
+      if (isHost && !question.passed) gameAction("seenjeem/pass", {});
+    }
+  }, 250);
+}
+
+async function renderBaloot(room, container) {
+  const note = document.createElement("div");
+  note.className = "question-card";
+  note.innerHTML = "<h3>البلوت السعودي</h3><p>أربعة لاعبين، فريقان، والشريك أمامك. تبدأ اللعبة عند اكتمال المقاعد.</p>";
+  const rules = document.createElement("button");
+  rules.className = "secondary-button";
+  rules.textContent = "عرض قوانين البلوت";
+  rules.addEventListener("click", loadBalootRules);
+  const start = document.createElement("button");
+  start.className = "primary-small";
+  start.textContent = "تأكيد المقاعد وبدء البلوت";
+  start.addEventListener("click", () => gameAction("start", {}));
+  note.append(rules, start);
+  container.append(note);
+}
+
+async function loadBalootRules() {
+  try {
+    const data = await api("/api/social/baloot/rules");
+    const rules = data.rules || data;
+    const projects = rules.projects
+      ? Object.entries(rules.projects).map(([name, value]) => `${name}: ${value}`).join("، ")
+      : "سرا، خمسين، مائة، أربعمائة، وبلوت";
+    $("#balootRules").innerHTML = `
+      <h2>قوانين البلوت السعودي</h2>
+      <h3>الأساس</h3><p>${rules.deck?.cards || 32} ورقة، ${rules.players || 4} لاعبين في فريقين، والفوز عند ${rules.target_score || 152} بنط.</p>
+      <h3>التوزيع والشراء</h3><p>${rules.deal?.description || "يوزّع 3 ثم 2، ثم تظهر ورقة الشراء. اللعب صن أو حكم."}</p>
+      <h3>المشاريع</h3><p>${projects}</p>
+      <h3>الشات</h3><p>شات البلوت عام لكل اللاعبين داخل الغرفة.</p>`;
+    $("#balootRules").classList.remove("hidden");
+  } catch (error) { toast(error.message); }
+}
+
+async function gameAction(action, body) {
+  if (!state.activeRoom) return;
+  try {
+    const roomId = state.activeRoom.id;
+    let endpoint = action;
+    let payload = body;
+    if (action === "xo/move") payload = { position: body.index };
+    if (action === "uno/play") {
+      endpoint = "uno/action";
+      payload = { action: "play", card_index: body.card_index, color: body.color };
+    }
+    if (action === "uno/draw") {
+      endpoint = "uno/action";
+      payload = { action: "draw" };
+    }
+    if (action === "seenjeem/setup") payload = { teams: [body.team_one, body.team_two], categories: body.categories };
+    const data = await api(`/api/social/rooms/${roomId}/${endpoint}`, {
+      method: "POST", body: payload,
+    });
+    await refreshActiveRoom();
+  } catch (error) { toast(error.message); }
+}
+
+$("#gameChatForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = $("#gameChatInput").value.trim();
+  if (!body || !state.activeRoom) return;
+  try {
+    await api(`/api/social/rooms/${state.activeRoom.id}/chat`, {
+      method: "POST", body: { body },
+    });
+    $("#gameChatInput").value = "";
+    await refreshActiveRoom();
+  } catch (error) { toast(error.message); }
+});
+
+function renderGameMessages(messages) {
+  const container = $("#gameMessages");
+  container.replaceChildren();
+  messages.forEach((message) => {
+    const row = document.createElement("div");
+    row.className = "game-message";
+    const name = document.createElement("strong");
+    name.textContent = `${message.username}: `;
+    row.append(name, document.createTextNode(message.body));
+    container.append(row);
+  });
+  container.scrollTop = container.scrollHeight;
+}
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+rr.db
+rr.db-*
+uploads/
+cloudflared.exe
+.env
+.env.*

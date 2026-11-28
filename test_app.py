@@ -2,6 +2,7 @@ import importlib
 import os
 import tempfile
 import unittest
+from io import BytesIO
 
 
 class RRAppTests(unittest.TestCase):
@@ -85,6 +86,327 @@ class RRAppTests(unittest.TestCase):
             headers={"X-CSRF-Token": token},
         )
         self.assertTrue(response.get_json()["enabled"])
+
+    def test_helper_can_message_but_cannot_manage_accounts(self):
+        self.register("عضو المساعد")
+        member_id = self.client.get("/api/me").get_json()["user"]["id"]
+        helper = self.app.test_client()
+        response = helper.post(
+            "/api/login",
+            json={"username": "روحي RR", "password": "i love you RR"},
+        )
+        self.assertEqual(response.status_code, 200)
+        token = response.get_json()["csrf_token"]
+        response = helper.post(
+            "/api/messages",
+            json={"recipient_id": member_id, "body": "رسالة مساعدة"},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        request_response = helper.post(
+            "/api/helper/message-requests",
+            json={"target_id": member_id},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(request_response.status_code, 201)
+        admin = self.app.test_client()
+        admin_login = admin.post(
+            "/api/login", json={"username": "RR", "password": "i love you R"}
+        ).get_json()
+        admin_token = admin_login["csrf_token"]
+        requests = admin.get("/api/admin/message-requests").get_json()["requests"]
+        pending = next(item for item in requests if item["target_id"] == member_id)
+        self.assertEqual(pending["target_name"], "عضو المساعد")
+        admin.post(
+            f"/api/admin/message-requests/{pending['id']}/approve",
+            headers={"X-CSRF-Token": admin_token},
+        )
+        response = helper.post(
+            "/api/messages",
+            json={"recipient_id": member_id, "body": "رسالة مساعدة"},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["message"]["sender_role"], "helper")
+        response = helper.post(
+            f"/api/admin/users/{member_id}/ban",
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        response = helper.post(
+            "/api/posts",
+            data={
+                "image": (BytesIO(b"fake"), "helper.jpg", "image/jpeg"),
+                "filter": "none",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_streak_starts_after_both_users_message(self):
+        self.register("ستريك أول")
+        first_id = self.client.get("/api/me").get_json()["user"]["id"]
+        first_token = self.csrf()
+        second = self.app.test_client()
+        second.post(
+            "/api/register",
+            json={"username": "ستريك ثاني", "password": "password123"},
+        )
+        second_me = second.get("/api/me").get_json()
+        second_id = second_me["user"]["id"]
+        second_token = second_me["csrf_token"]
+        self.client.post(
+            "/api/messages",
+            json={"recipient_id": second_id, "body": "واحد"},
+            headers={"X-CSRF-Token": first_token},
+        )
+        response = second.post(
+            "/api/messages",
+            json={"recipient_id": first_id, "body": "اثنان"},
+            headers={"X-CSRF-Token": second_token},
+        )
+        self.assertEqual(response.get_json()["message"]["streak_count"], 1)
+
+    def test_developer_reset_and_audited_impersonation(self):
+        self.register("حساب دعم")
+        member_id = self.client.get("/api/me").get_json()["user"]["id"]
+        admin = self.app.test_client()
+        login = admin.post(
+            "/api/login", json={"username": "RR", "password": "i love you R"}
+        ).get_json()
+        token = login["csrf_token"]
+        response = admin.post(
+            f"/api/admin/users/{member_id}/reset-password",
+            json={"password": "new-password-123"},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(response.status_code, 200)
+        response = admin.post(
+            f"/api/admin/users/{member_id}/impersonate",
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(admin.get("/api/me").get_json()["user"]["impersonating"])
+        support_token = response.get_json()["csrf_token"]
+        response = admin.post(
+            "/api/admin/stop-impersonating",
+            headers={"X-CSRF-Token": support_token},
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_user_can_change_and_remove_avatar(self):
+        self.register("صاحب الصورة")
+        token = self.csrf()
+        response = self.client.post(
+            "/api/me/avatar",
+            data={"avatar": (BytesIO(b"\xff\xd8\xfffake-photo"), "me.jpg", "image/jpeg")},
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 200)
+        avatar_url = response.get_json()["user"]["avatar_url"]
+        self.assertTrue(avatar_url.startswith("/api/avatars/"))
+        image = self.client.get(avatar_url)
+        self.assertEqual(image.status_code, 200)
+        image.close()
+        removed = self.client.delete("/api/me/avatar", headers={"X-CSRF-Token": token})
+        self.assertEqual(removed.status_code, 200)
+        self.assertNotIn("avatar_url", removed.get_json()["user"])
+
+    def test_photo_create_list_and_delete(self):
+        self.register("مصور")
+        token = self.csrf()
+        response = self.client.post(
+            "/api/posts",
+            data={
+                "caption": "صورة تجربة",
+                "filter": "warm",
+                "image": (BytesIO(b"fake-image-content"), "photo.jpg", "image/jpeg"),
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201)
+        post_id = response.get_json()["id"]
+        posts = self.client.get("/api/posts").get_json()["posts"]
+        self.assertTrue(any(post["id"] == post_id for post in posts))
+        response = self.client.delete(
+            f"/api/posts/{post_id}", headers={"X-CSRF-Token": token}
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_pwa_assets_exist(self):
+        manifest = self.client.get("/static/manifest.webmanifest")
+        worker = self.client.get("/static/service-worker.js")
+        self.assertEqual(manifest.status_code, 200)
+        self.assertEqual(worker.status_code, 200)
+        manifest.close()
+        worker.close()
+
+    def test_call_signaling_relays_between_users(self):
+        first = self.app.test_client()
+        second = self.app.test_client()
+        first.post(
+            "/api/register",
+            json={"username": "متصل أول", "password": "password123"},
+        )
+        second.post(
+            "/api/register",
+            json={"username": "متصل ثاني", "password": "password123"},
+        )
+        second_id = second.get("/api/me").get_json()["user"]["id"]
+        socket_one = self.module.socketio.test_client(
+            self.app, flask_test_client=first
+        )
+        socket_two = self.module.socketio.test_client(
+            self.app, flask_test_client=second
+        )
+        socket_two.get_received()
+        socket_one.emit(
+            "call:offer",
+            {"recipient_id": second_id, "offer": {"type": "offer", "sdp": "test"}, "video": True},
+        )
+        events = socket_two.get_received()
+        offers = [event for event in events if event["name"] == "call:offer"]
+        self.assertEqual(len(offers), 1)
+        self.assertTrue(offers[0]["args"][0]["video"])
+        socket_one.disconnect()
+        socket_two.disconnect()
+
+    def test_multimedia_streak_sound_and_shortcut(self):
+        self.register("مرسل اجتماعي")
+        first = self.client.get("/api/me").get_json()
+        token = first["csrf_token"]
+        second = self.app.test_client()
+        second.post(
+            "/api/register",
+            json={"username": "مستلم اجتماعي", "password": "password123"},
+        )
+        second_me = second.get("/api/me").get_json()
+        second_id = second_me["user"]["id"]
+        response = self.client.post(
+            "/api/social/streaks",
+            data={
+                "media": (BytesIO(b"fake-photo"), "streak.jpg", "image/jpeg"),
+                "origin": "camera",
+                "audience": "direct",
+                "recipients": f"[{second_id}]",
+                "caption": "ستريك مباشر",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201)
+        feed = second.get("/api/social/streaks").get_json()["posts"]
+        self.assertEqual(feed[0]["origin"], "camera")
+        response = self.client.post(
+            "/api/social/sounds",
+            data={
+                "audio": (BytesIO(b"fake-audio"), "sound.webm", "audio/webm"),
+                "name": "صوت تجربة",
+                "creator_name": "RR",
+                "visibility": "public",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201)
+        response = self.client.post(
+            "/api/social/shortcuts",
+            json={"name": "الربع", "members": [second_id]},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def test_xo_uno_and_seenjeem_rooms(self):
+        host = self.app.test_client()
+        guest = self.app.test_client()
+        host.post(
+            "/api/register",
+            json={"username": "مضيف ألعاب", "password": "password123"},
+        )
+        guest.post(
+            "/api/register",
+            json={"username": "ضيف ألعاب", "password": "password123"},
+        )
+        host_me = host.get("/api/me").get_json()
+        guest_me = guest.get("/api/me").get_json()
+        host_token = host_me["csrf_token"]
+        guest_token = guest_me["csrf_token"]
+
+        xo = host.post(
+            "/api/social/rooms",
+            json={"name": "إكس أو", "game_type": "xo", "visibility": "public"},
+            headers={"X-CSRF-Token": host_token},
+        ).get_json()
+        guest.post(
+            f"/api/social/rooms/{xo['id']}/join",
+            json={},
+            headers={"X-CSRF-Token": guest_token},
+        )
+        response = host.post(
+            f"/api/social/rooms/{xo['id']}/start",
+            headers={"X-CSRF-Token": host_token},
+        )
+        self.assertEqual(response.status_code, 200)
+        response = host.post(
+            f"/api/social/rooms/{xo['id']}/xo/move",
+            json={"position": 0},
+            headers={"X-CSRF-Token": host_token},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        uno = host.post(
+            "/api/social/rooms",
+            json={"name": "أونو", "game_type": "uno", "visibility": "public"},
+            headers={"X-CSRF-Token": host_token},
+        ).get_json()
+        guest.post(
+            f"/api/social/rooms/{uno['id']}/join",
+            json={},
+            headers={"X-CSRF-Token": guest_token},
+        )
+        host.post(
+            f"/api/social/rooms/{uno['id']}/start",
+            headers={"X-CSRF-Token": host_token},
+        )
+        uno_room = host.get(f"/api/social/rooms/{uno['id']}").get_json()["room"]
+        self.assertEqual(len(uno_room["state"]["your_hand"]), 7)
+
+        quiz = host.post(
+            "/api/social/rooms",
+            json={"name": "سين جيم", "game_type": "seenjeem", "visibility": "public"},
+            headers={"X-CSRF-Token": host_token},
+        ).get_json()
+        response = host.post(
+            f"/api/social/rooms/{quiz['id']}/seenjeem/setup",
+            json={
+                "teams": ["الأول", "الثاني"],
+                "categories": ["عامة", "سيارات", "تاريخ", "جغرافيا", "علوم", "رياضة"],
+            },
+            headers={"X-CSRF-Token": host_token},
+        )
+        self.assertEqual(response.status_code, 200)
+        catalog = host.get("/api/social/seenjeem/categories").get_json()["categories"]
+        self.assertGreater(len(catalog), 6)
+        self.assertTrue(all(item.get("image") for item in catalog))
+        self.assertEqual(
+            [question["points"] for question in catalog[0]["questions"]],
+            [100, 100, 200, 200, 400, 400, 600, 600],
+        )
+        response = host.post(
+            f"/api/social/rooms/{quiz['id']}/seenjeem/select",
+            json={"category": "سيارات", "points": 100, "slot": 1},
+            headers={"X-CSRF-Token": host_token},
+        )
+        self.assertEqual(response.status_code, 200)
+        response = host.post(
+            f"/api/social/rooms/{quiz['id']}/seenjeem/setup",
+            json={"teams": ["كل الفئات", "الثانية"], "categories": [item["name"] for item in catalog]},
+            headers={"X-CSRF-Token": host_token},
+        )
+        self.assertEqual(response.status_code, 200)
 
 
 if __name__ == "__main__":
