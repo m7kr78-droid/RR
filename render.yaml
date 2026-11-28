@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: rr-chat
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --worker-class gthread --workers 1 --threads 100 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: RR_SECRET_KEY
+        generateValue: true
+      - key: RR_SECURE_COOKIES
+        value: "1"
+      - key: RR_DATABASE
+        value: /var/data/rr.db
+    disk:
+      name: rr-data
+      mountPath: /var/data
+      sizeGB: 1
