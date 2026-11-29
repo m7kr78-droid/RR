@@ -2,6 +2,7 @@ services:
   - type: web
     name: rr-chat
     runtime: python
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python app.py
     healthCheckPath: /
@@ -12,11 +13,7 @@ services:
         generateValue: true
       - key: RR_SECURE_COOKIES
         value: "1"
-      - key: RR_DATABASE
-        value: /var/data/rr.db
-      - key: RR_UPLOAD_FOLDER
-        value: /var/data/uploads
-    disk:
-      name: rr-data
-      mountPath: /var/data
-      sizeGB: 1
+      - key: RR_DEV_PASSWORD
+        sync: false
+      - key: RR_HELPER_PASSWORD
+        sync: false

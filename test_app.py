@@ -5,12 +5,18 @@ import unittest
 from io import BytesIO
 
 
+DEV_PASSWORD = "rr-test-developer"
+HELPER_PASSWORD = "rr-test-helper"
+
+
 class RRAppTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory()
         os.environ["RR_DATABASE"] = os.path.join(cls.temp_dir.name, "test.db")
         os.environ["RR_SECRET_KEY"] = "test-secret-key-only"
+        os.environ["RR_DEV_PASSWORD"] = DEV_PASSWORD
+        os.environ["RR_HELPER_PASSWORD"] = HELPER_PASSWORD
         cls.module = importlib.import_module("app")
         cls.app = cls.module.app
         cls.app.config.update(TESTING=True)
@@ -77,7 +83,7 @@ class RRAppTests(unittest.TestCase):
         member_id = self.client.get("/api/me").get_json()["user"]["id"]
         admin = self.app.test_client()
         response = admin.post(
-            "/api/login", json={"username": "RR", "password": "i love you R"}
+            "/api/login", json={"username": "RR", "password": DEV_PASSWORD}
         )
         self.assertEqual(response.status_code, 200)
         token = response.get_json()["csrf_token"]
@@ -93,7 +99,7 @@ class RRAppTests(unittest.TestCase):
         helper = self.app.test_client()
         response = helper.post(
             "/api/login",
-            json={"username": "روحي RR", "password": "i love you RR"},
+            json={"username": "روحي RR", "password": HELPER_PASSWORD},
         )
         self.assertEqual(response.status_code, 200)
         token = response.get_json()["csrf_token"]
@@ -111,7 +117,7 @@ class RRAppTests(unittest.TestCase):
         self.assertEqual(request_response.status_code, 201)
         admin = self.app.test_client()
         admin_login = admin.post(
-            "/api/login", json={"username": "RR", "password": "i love you R"}
+            "/api/login", json={"username": "RR", "password": DEV_PASSWORD}
         ).get_json()
         admin_token = admin_login["csrf_token"]
         requests = admin.get("/api/admin/message-requests").get_json()["requests"]
@@ -173,7 +179,7 @@ class RRAppTests(unittest.TestCase):
         member_id = self.client.get("/api/me").get_json()["user"]["id"]
         admin = self.app.test_client()
         login = admin.post(
-            "/api/login", json={"username": "RR", "password": "i love you R"}
+            "/api/login", json={"username": "RR", "password": DEV_PASSWORD}
         ).get_json()
         token = login["csrf_token"]
         response = admin.post(

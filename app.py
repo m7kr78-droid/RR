@@ -14,6 +14,22 @@ from werkzeug.utils import secure_filename
 
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+def load_local_env():
+    env_path = BASE_DIR / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_local_env()
+
 DATABASE = Path(os.environ.get("RR_DATABASE", BASE_DIR / "rr.db"))
 UPLOAD_FOLDER = Path(os.environ.get("RR_UPLOAD_FOLDER", BASE_DIR / "uploads"))
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
@@ -147,7 +163,8 @@ def init_db():
     existing = db.execute(
         "SELECT id FROM users WHERE username = ? COLLATE NOCASE", ("RR",)
     ).fetchone()
-    if existing is None:
+    dev_password = os.environ.get("RR_DEV_PASSWORD", "").strip()
+    if existing is None and dev_password:
         timestamp = now()
         db.execute(
             """INSERT INTO users
@@ -155,7 +172,7 @@ def init_db():
                VALUES (?, ?, 1, 'developer', ?, ?, ?)""",
             (
                 "RR",
-                generate_password_hash("i love you R", method="scrypt"),
+                generate_password_hash(dev_password, method="scrypt"),
                 timestamp,
                 timestamp,
                 "system",
@@ -173,7 +190,8 @@ def init_db():
             "UPDATE users SET username = ? WHERE username = ? COLLATE NOCASE",
             ("روحي RR", "روح المطوّر RR"),
         ).rowcount
-        if not renamed:
+        helper_password = os.environ.get("RR_HELPER_PASSWORD", "").strip()
+        if not renamed and helper_password:
             timestamp = now()
             db.execute(
                 """INSERT INTO users
@@ -181,7 +199,7 @@ def init_db():
                    VALUES (?, ?, 'helper', ?, ?, ?)""",
                 (
                     "روحي RR",
-                    generate_password_hash("i love you RR", method="scrypt"),
+                    generate_password_hash(helper_password, method="scrypt"),
                     timestamp,
                     timestamp,
                     "system",
