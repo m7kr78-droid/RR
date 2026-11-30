@@ -749,6 +749,59 @@ class RRAppTests(unittest.TestCase):
             item["id"] == post_id for item in developer.get("/api/social/streaks").get_json()["posts"]
         ))
 
+    def test_saved_private_and_public_sounds(self):
+        self.register("صاحب صوت")
+        token = self.csrf()
+        listener = self.app.test_client()
+        listener.post("/api/register", json={"username": "سامع", "password": "password123"})
+        listener_token = listener.get("/api/me").get_json()["csrf_token"]
+        public = self.client.post(
+            "/api/social/sounds",
+            data={
+                "audio": (BytesIO(b"public-audio"), "public.webm", "audio/webm"),
+                "name": "صوت عام للتجربة",
+                "visibility": "public",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(public.status_code, 201, public.get_data(as_text=True))
+        public_id = public.get_json()["id"]
+        private = self.client.post(
+            "/api/social/sounds",
+            data={
+                "audio": (BytesIO(b"private-audio"), "private.webm", "audio/webm"),
+                "name": "صوت خاص للتجربة",
+                "visibility": "private",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(private.status_code, 201)
+        private_id = private.get_json()["id"]
+        heard = listener.get("/api/social/sounds").get_json()["sounds"]
+        heard_ids = {item["id"] for item in heard}
+        self.assertIn(public_id, heard_ids)
+        self.assertNotIn(private_id, heard_ids)
+        blocked = listener.post(
+            f"/api/social/sounds/{private_id}/save",
+            headers={"X-CSRF-Token": listener_token},
+        )
+        self.assertEqual(blocked.status_code, 404)
+        saved = listener.post(
+            f"/api/social/sounds/{public_id}/save",
+            headers={"X-CSRF-Token": listener_token},
+        )
+        self.assertTrue(saved.get_json()["saved"])
+        library = listener.get("/api/social/sounds").get_json()["sounds"]
+        marked = next(item for item in library if item["id"] == public_id)
+        self.assertTrue(marked["saved"])
+        removed = listener.post(
+            f"/api/social/sounds/{public_id}/save",
+            headers={"X-CSRF-Token": listener_token},
+        )
+        self.assertFalse(removed.get_json()["saved"])
+
 
 if __name__ == "__main__":
     unittest.main()

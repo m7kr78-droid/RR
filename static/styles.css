@@ -290,6 +290,7 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .snap-sheet { left: 0; right: 0; bottom: 0; max-height: 62%; overflow: auto; padding: 16px 16px 24px; border-radius: 22px 22px 0 0; background: rgba(13,16,24,.96); }
 .snap-sheet h3 { margin: 0 0 12px; }
 .snap-sound, .snap-people button { display: block; width: 100%; margin-bottom: 8px; text-align: right; border-radius: 12px; }
+.snap-sound-label { display: block; margin: 12px 0 6px; color: #ffb08a; font-size: 12px; }
 .snap-people { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .snap-people button { width: auto; margin: 0; }
 .snap-people button.active, .snap-sound.active { background: var(--accent); }

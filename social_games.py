@@ -546,6 +546,12 @@ def register_social_games(
         visibility TEXT NOT NULL CHECK(visibility IN ('public','private')),
         created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS social_sound_saves (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sound_id INTEGER NOT NULL REFERENCES social_sounds(id) ON DELETE CASCADE,
+        saved_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, sound_id)
+    );
 
     CREATE TABLE IF NOT EXISTS social_shortcuts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1278,19 +1284,52 @@ def register_social_games(
         uid = user_id()
         rows = get_db().execute(
             """SELECT s.id, s.owner_id, u.username AS owner_name, s.name, s.creator_name,
-                      s.file_name, s.mime_type, s.visibility, s.created_at
+                      s.file_name, s.mime_type, s.visibility, s.created_at,
+                      EXISTS(
+                        SELECT 1 FROM social_sound_saves v
+                        WHERE v.sound_id = s.id AND v.user_id = ?
+                      ) AS saved
                FROM social_sounds s JOIN users u ON u.id = s.owner_id
                WHERE s.visibility = 'public' OR s.owner_id = ?
                ORDER BY s.id DESC LIMIT 200""",
-            (uid,),
+            (uid, uid),
         ).fetchall()
         sounds = []
         for row in rows:
             item = dict(row)
+            item["saved"] = bool(item.pop("saved"))
             item["audio_url"] = f"/api/social/sounds/{item['id']}/file"
             item.pop("file_name", None)
             sounds.append(item)
         return jsonify(sounds=sounds)
+
+    @app.post("/api/social/sounds/<int:sound_id>/save")
+    @require_auth
+    def social_sound_save(sound_id):
+        row = get_db().execute(
+            "SELECT * FROM social_sounds WHERE id = ?", (sound_id,)
+        ).fetchone()
+        uid = user_id()
+        if row is None or (row["visibility"] != "public" and row["owner_id"] != uid):
+            return error("الصوت غير موجود", 404)
+        existing = get_db().execute(
+            "SELECT 1 FROM social_sound_saves WHERE user_id = ? AND sound_id = ?",
+            (uid, sound_id),
+        ).fetchone()
+        if existing:
+            get_db().execute(
+                "DELETE FROM social_sound_saves WHERE user_id = ? AND sound_id = ?",
+                (uid, sound_id),
+            )
+            saved = False
+        else:
+            get_db().execute(
+                "INSERT INTO social_sound_saves (user_id, sound_id, saved_at) VALUES (?, ?, ?)",
+                (uid, sound_id, now()),
+            )
+            saved = True
+        get_db().commit()
+        return jsonify(saved=saved)
 
     @app.post("/api/social/sounds")
     @require_auth

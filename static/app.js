@@ -1607,16 +1607,31 @@ function renderSnapSounds() {
   const list = $("#snapSoundList");
   if (!list) return;
   list.replaceChildren();
-  (state.librarySounds || []).forEach((sound) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "snap-sound";
-    button.dataset.id = sound.id;
-    button.textContent = sound.creator_name ? `${sound.name} • ${sound.creator_name}` : sound.name;
-    button.addEventListener("click", () => chooseSnapSound(sound));
-    list.append(button);
+  const sounds = state.librarySounds || [];
+  const groups = [
+    ["محفوظة", sounds.filter((sound) => sound.saved)],
+    ["خاصة", sounds.filter((sound) => sound.owner_id === state.me?.id && sound.visibility === "private")],
+    ["عامة", sounds.filter((sound) => sound.visibility === "public" && !sound.saved)],
+  ];
+  let shown = 0;
+  groups.forEach(([title, items]) => {
+    if (!items.length) return;
+    const heading = document.createElement("strong");
+    heading.className = "snap-sound-label";
+    heading.textContent = title;
+    list.append(heading);
+    items.forEach((sound) => {
+      shown += 1;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "snap-sound";
+      button.dataset.id = sound.id;
+      button.textContent = sound.creator_name ? `${sound.name} • ${sound.creator_name}` : sound.name;
+      button.addEventListener("click", () => chooseSnapSound(sound));
+      list.append(button);
+    });
   });
-  if (!(state.librarySounds || []).length) {
+  if (!shown) {
     const empty = document.createElement("p");
     empty.textContent = "لا توجد أصوات بعد. أنشئ صوتًا من صفحة الأصوات.";
     list.append(empty);
@@ -2146,9 +2161,11 @@ async function loadSounds(scope = document.querySelector("[data-sound-tab].activ
     const allSounds = soundData.sounds || soundData.items || [];
     state.librarySounds = allSounds;
     const sounds = scope === "mine"
-      ? allSounds.filter((sound) => sound.owner_id === state.me.id)
-      : allSounds.filter((sound) => sound.visibility === "public");
-    renderSounds(sounds);
+      ? allSounds.filter((sound) => sound.owner_id === state.me.id && sound.visibility === "private")
+      : scope === "saved"
+        ? allSounds.filter((sound) => sound.saved)
+        : allSounds.filter((sound) => sound.visibility === "public");
+    renderSounds(sounds, scope);
     renderSnapSounds();
     state.shortcuts = shortcutData.shortcuts || [];
     renderShortcuts();
@@ -2162,9 +2179,20 @@ async function loadSounds(scope = document.querySelector("[data-sound-tab].activ
   }
 }
 
-function renderSounds(sounds) {
+function renderSounds(sounds, scope = "public") {
   const container = $("#soundsList");
   container.replaceChildren();
+  if (!sounds.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-posts";
+    empty.textContent = scope === "saved"
+      ? "ما حفظت أي صوت بعد"
+      : scope === "mine"
+        ? "ما عندك أصوات خاصة"
+        : "لا توجد أصوات عامة";
+    container.append(empty);
+    return;
+  }
   sounds.forEach((sound) => {
     const card = document.createElement("article");
     card.className = "sound-card";
@@ -2179,6 +2207,23 @@ function renderSounds(sounds) {
     audio.src = sound.audio_url || sound.url || `/api/social/media/${encodeURIComponent(sound.filename)}`;
     audio.addEventListener("play", () => stopOtherAudio(audio));
     card.append(meta, audio);
+    if (sound.visibility === "public") {
+      const keep = document.createElement("button");
+      keep.type = "button";
+      keep.className = "secondary-button";
+      keep.textContent = sound.saved ? "إزالة من المحفوظة" : "حفظ";
+      keep.addEventListener("click", async () => {
+        try {
+          const data = await api(`/api/social/sounds/${sound.id}/save`, { method: "POST", body: {} });
+          sound.saved = data.saved;
+          toast(data.saved ? "انحفظ الصوت" : "انشال من المحفوظة");
+          loadSounds();
+        } catch (error) {
+          toast(error.message);
+        }
+      });
+      card.append(keep);
+    }
     if (sound.owner_id === state.me?.id || state.me?.role === "developer") {
       const remove = document.createElement("button");
       remove.type = "button";
