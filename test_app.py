@@ -809,6 +809,17 @@ class RRAppTests(unittest.TestCase):
         listener.post("/api/register", json={"username": "يحفظ ستريك", "password": "password123"})
         listener_id = listener.get("/api/me").get_json()["user"]["id"]
         listener_token = listener.get("/api/me").get_json()["csrf_token"]
+        screen = self.client.post(
+            "/api/social/sounds",
+            data={
+                "audio": (BytesIO(b"screen-recording"), "ScreenRecording.mp4", "video/mp4"),
+                "name": "تسجيل شاشة",
+                "visibility": "private",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(screen.status_code, 201, screen.get_data(as_text=True))
         for name, mime, filename in (
             ("صوت كودك", "audio/webm;codecs=opus", "clip.webm"),
             ("صوت جوال", "application/octet-stream", "voice.m4a"),

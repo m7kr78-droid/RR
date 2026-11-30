@@ -2226,34 +2226,68 @@ function clampSoundTrim() {
   $("#soundTrimLabel").textContent = `${from} ث → ${to} ث`;
 }
 
+function isVideoSound(file) {
+  return (file?.type || "").startsWith("video/") || /\.(mp4|mov|m4v)$/i.test(file?.name || "");
+}
+
+function fillTrim(duration) {
+  const length = Math.max(0.2, duration);
+  [$("#soundTrimStart"), $("#soundTrimEnd")].forEach((input) => {
+    input.max = String(length);
+    input.step = length > 30 ? "0.1" : "0.05";
+  });
+  $("#soundTrimStart").value = "0";
+  $("#soundTrimEnd").value = String(length);
+  $("#soundTrim").classList.remove("hidden");
+  clampSoundTrim();
+}
+
+function readMediaDuration(file) {
+  const url = URL.createObjectURL(file);
+  state.trimUrl = url;
+  const media = document.createElement(isVideoSound(file) ? "video" : "audio");
+  media.preload = "metadata";
+  media.playsInline = true;
+  media.src = url;
+  state.trimMedia = media;
+  return new Promise((resolve, reject) => {
+    media.addEventListener("loadedmetadata", () => resolve(media.duration), { once: true });
+    media.addEventListener("error", () => reject(new Error("metadata")), { once: true });
+  });
+}
+
 async function prepareSoundTrim(file) {
   resetSoundTrim();
-  if (file.size > 8 * 1024 * 1024) {
-    toast("الملف ينحفظ داخل RR بدون قص عشان ما يطول");
-    return;
+  const video = isVideoSound(file);
+  if (!video && file.size <= 24 * 1024 * 1024) {
+    try {
+      const ctx = new AudioContext();
+      const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+      await ctx.close();
+      state.soundBuffer = buffer;
+      state.trimUrl = URL.createObjectURL(file);
+      $("#soundPreview").src = state.trimUrl;
+      fillTrim(buffer.duration);
+      return;
+    } catch {}
   }
   try {
-    const ctx = new AudioContext();
-    const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
-    await ctx.close();
-    state.soundBuffer = buffer;
-    const duration = Math.max(0.2, buffer.duration);
-    [$("#soundTrimStart"), $("#soundTrimEnd")].forEach((input) => {
-      input.max = String(duration);
-      input.step = duration > 30 ? "0.1" : "0.05";
-    });
-    $("#soundTrimStart").value = "0";
-    $("#soundTrimEnd").value = String(duration);
-    $("#soundPreview").src = URL.createObjectURL(file);
-    $("#soundTrim").classList.remove("hidden");
-    clampSoundTrim();
+    const duration = await readMediaDuration(file);
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error("duration");
+    $("#soundPreview").src = state.trimUrl;
+    fillTrim(duration);
+    if (video) toast("حرّك بداية القص ونهايته، ثم احفظ. بينقص الصوت من تسجيل الشاشة");
   } catch {
-    toast("القص ما اشتغل على هالملف، وبينحفظ داخل RR مثل ما هو");
+    toast("ما قدرت أفتح القص لهذا الملف");
   }
 }
 
 function resetSoundTrim() {
   state.soundBuffer = null;
+  state.trimMedia?.pause();
+  state.trimMedia = null;
+  if (state.trimUrl) URL.revokeObjectURL(state.trimUrl);
+  state.trimUrl = null;
   const preview = $("#soundPreview");
   if (preview) {
     preview.pause();
@@ -2296,23 +2330,77 @@ function audioBufferToWav(buffer) {
   return new Blob([view], { type: "audio/wav" });
 }
 
+async function recordTrimmedRange(url, video, start, end) {
+  const media = document.createElement(video ? "video" : "audio");
+  media.playsInline = true;
+  media.preload = "auto";
+  media.src = url;
+  media.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
+  document.body.appendChild(media);
+  try {
+    await new Promise((resolve, reject) => {
+      media.addEventListener("loadeddata", resolve, { once: true });
+      media.addEventListener("error", () => reject(new Error("media")), { once: true });
+    });
+    const ctx = new AudioContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    const source = ctx.createMediaElementSource(media);
+    const dest = ctx.createMediaStreamDestination();
+    source.connect(dest);
+    const choices = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/aac"];
+    const mime = choices.find((item) => window.MediaRecorder && MediaRecorder.isTypeSupported(item)) || "";
+    if (!window.MediaRecorder) throw new Error("recorder");
+    const recorder = new MediaRecorder(dest.stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+    const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+    media.currentTime = Math.max(0, start);
+    await new Promise((resolve) => media.addEventListener("seeked", resolve, { once: true }));
+    recorder.start();
+    await media.play();
+    await new Promise((resolve) => {
+      const watch = () => {
+        if (media.currentTime >= end - 0.05 || media.ended) resolve();
+        else requestAnimationFrame(watch);
+      };
+      watch();
+    });
+    media.pause();
+    if (recorder.state !== "inactive") recorder.stop();
+    await stopped;
+    source.disconnect();
+    await ctx.close();
+    const type = (recorder.mimeType || mime || "audio/mp4").split(";")[0];
+    const ext = type.includes("webm") ? "webm" : "m4a";
+    return new File(chunks, `rr-sound-${Date.now()}.${ext}`, { type: type || "audio/mp4" });
+  } finally {
+    media.pause();
+    media.remove();
+  }
+}
+
 async function trimmedSoundFile(file) {
-  const buffer = state.soundBuffer;
-  if (!buffer) return file;
   const start = Number($("#soundTrimStart").value);
   const end = Number($("#soundTrimEnd").value);
-  if (start <= 0.05 && end >= buffer.duration - 0.05) return file;
-  const startSample = Math.max(0, Math.floor(start * buffer.sampleRate));
-  const endSample = Math.min(buffer.length, Math.ceil(end * buffer.sampleRate));
-  const length = Math.max(1, endSample - startSample);
-  const ctx = new AudioContext();
-  const sliced = ctx.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
-  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-    sliced.getChannelData(channel).set(buffer.getChannelData(channel).subarray(startSample, endSample));
+  const buffer = state.soundBuffer;
+  if (buffer) {
+    const untouched = start <= 0.05 && end >= buffer.duration - 0.05;
+    if (untouched && !isVideoSound(file)) return file;
+    const startSample = Math.max(0, Math.floor(start * buffer.sampleRate));
+    const endSample = Math.min(buffer.length, Math.ceil(end * buffer.sampleRate));
+    const length = Math.max(1, endSample - startSample);
+    const ctx = new AudioContext();
+    const sliced = ctx.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+      sliced.getChannelData(channel).set(buffer.getChannelData(channel).subarray(startSample, endSample));
+    }
+    await ctx.close();
+    return new File([audioBufferToWav(sliced)], `rr-sound-${Date.now()}.wav`, { type: "audio/wav" });
   }
-  await ctx.close();
-  const wav = audioBufferToWav(sliced);
-  return new File([wav], `rr-sound-${Date.now()}.wav`, { type: "audio/wav" });
+  if (!state.trimUrl) return file;
+  const untouched = start <= 0.05 && end >= Number($("#soundTrimEnd").max) - 0.05;
+  if (untouched && !isVideoSound(file)) return file;
+  return recordTrimmedRange(state.trimUrl, isVideoSound(file), start, end);
 }
 $("#soundFile").addEventListener("change", () => {
   const file = $("#soundFile").files[0];
@@ -2353,7 +2441,14 @@ $("#saveSound").addEventListener("click", async () => {
     toast("اختر أو سجّل صوتًا واكتب اسمه");
     return;
   }
-  const file = await trimmedSoundFile(source);
+  let file;
+  try {
+    if (isVideoSound(source)) toast("جاري قص الصوت...");
+    file = await trimmedSoundFile(source);
+  } catch {
+    toast("ما قدرت أقص الصوت. جرّب مقطع أقصر");
+    return;
+  }
   const form = new FormData();
   form.append("audio", file);
   form.append("name", name);

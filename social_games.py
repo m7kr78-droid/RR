@@ -738,6 +738,10 @@ def register_social_games(
         ):
             mime = extensions[ext]
             suffix = ".jpg" if ext == ".jpeg" else ext
+        if suffix is None and allowed is AUDIO_TYPES and (
+            mime.startswith("video/") or ext in {".mp4", ".mov", ".m4v"}
+        ):
+            suffix, mime = ".m4a", "audio/mp4"
         if suffix is None and allowed is AUDIO_TYPES and mime.startswith("audio/"):
             if "wav" in mime:
                 suffix, mime = ".wav", "audio/wav"
