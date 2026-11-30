@@ -288,12 +288,14 @@
           <button id="deleteStory" class="hidden" type="button">حذف</button>
           <button id="closeStory" type="button">إغلاق</button>
         </header>
-        <img id="storyImage" alt="">
-        <video id="storyVideo" playsinline class="hidden"></video>
+        <img id="storyImage" alt="" decoding="async">
+        <video id="storyVideo" playsinline preload="auto" class="hidden"></video>
+        <button id="storyBack" type="button" aria-label="السابق"></button>
         <button id="storyNext" type="button" aria-label="التالي"></button>
         <div id="storySound" class="sound-sticker hidden"></div>
         <footer class="story-foot">
           <p id="storyCaption"></p>
+          <small class="story-hint">اليمين التالي، واليسار السابق. اضغط مطوّل يوقف الصوت مع الصورة.</small>
           <div id="storyViewers" class="story-viewers"></div>
           <button id="saveStory" type="button">حفظ</button>
         </footer>

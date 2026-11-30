@@ -326,8 +326,9 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .story-viewer { position: fixed; inset: 0; z-index: 60; background: #05060a; color: #fff; }
 .story-viewer img, .story-viewer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .story-progress { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 2; display: flex; gap: 4px; }
-.story-progress span { flex: 1; height: 3px; border-radius: 3px; background: rgba(255,255,255,.35); }
-.story-progress span.seen { background: #fff; }
+.story-progress span { flex: 1; height: 2px; border-radius: 3px; background: rgba(255,255,255,.28); }
+.story-progress span.seen { background: rgba(255,255,255,.72); }
+.story-progress span.current { background: #fff; }
 .story-viewer header { position: absolute; top: max(22px, calc(env(safe-area-inset-top) + 12px)); left: 12px; right: 12px; z-index: 2; display: flex; align-items: center; gap: 8px; }
 .story-viewer header button, .audience-switch button { border: 0; border-radius: 8px; background: rgba(255,255,255,.16); color: #fff; padding: 8px 10px; cursor: pointer; }
 #storyWho { display: flex; align-items: center; gap: 8px; margin-left: auto; }
@@ -335,7 +336,13 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 #storyWho strong, #storyWho small { display: block; }
 #storyWho small { color: rgba(255,255,255,.75); font-size: 10px; }
 .story-viewer header #storyPrev { position: static; width: auto; height: auto; }
-.story-viewer #storyNext { position: absolute; top: 80px; bottom: 150px; left: 0; width: 100%; z-index: 2; background: transparent; border: 0; }
+.story-viewer #storyBack, .story-viewer #storyNext { position: absolute; top: 80px; bottom: 150px; z-index: 2; background: transparent; border: 0; padding: 0; }
+.story-viewer #storyBack { left: 0; width: 36%; }
+.story-viewer #storyNext { right: 0; width: 64%; }
+.story-viewer.holding::after { content: "متوقف"; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; padding: 10px 16px; border-radius: 999px; background: rgba(0,0,0,.55); font-weight: 800; }
+.story-hint { color: rgba(255,255,255,.72); font-size: 11px; text-align: center; }
+#storySound.live { box-shadow: 0 0 0 0 rgba(255,122,69,.7); animation: sound-live 1.4s ease-out infinite; }
+@keyframes sound-live { 70% { box-shadow: 0 0 0 8px rgba(255,122,69,0); } 100% { box-shadow: 0 0 0 0 rgba(255,122,69,0); } }
 .story-foot { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px max(18px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.78)); }
 #storyCaption { position: static; margin: 0; text-align: center; }
 .story-viewers { min-height: 16px; font-size: 12px; text-align: center; color: #fff; }

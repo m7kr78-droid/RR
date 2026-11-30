@@ -713,6 +713,14 @@ def register_social_games(
             rows = [row for row in rows if row["role"] != "helper"]
         return ids if len(rows) == len(ids) else None
 
+    def cached_media(directory, filename, mime):
+        response = send_from_directory(directory, filename, mimetype=mime, conditional=True, max_age=86400)
+        response.cache_control.public = False
+        response.cache_control.private = True
+        response.cache_control.max_age = 86400
+        response.headers["Accept-Ranges"] = "bytes"
+        return response
+
     def save_upload(storage, allowed, folder):
         if storage is None:
             return None
@@ -1364,7 +1372,7 @@ def register_social_games(
             ).fetchone() is not None
         if not allowed:
             return error("لا تملك صلاحية مشاهدة هذا الملف", 403)
-        return send_from_directory(media_root, safe, mimetype=row["mime_type"], max_age=3600)
+        return cached_media(media_root, safe, row["mime_type"])
 
     @app.get("/api/social/sounds")
     @require_auth
@@ -1480,9 +1488,7 @@ def register_social_games(
             ).fetchone() is not None
         if not allowed:
             return error("لا تملك صلاحية تشغيل هذا الصوت", 403)
-        return send_from_directory(
-            sound_root, row["file_name"], mimetype=row["mime_type"], max_age=3600
-        )
+        return cached_media(sound_root, row["file_name"], row["mime_type"])
 
     @app.delete("/api/social/sounds/<int:sound_id>")
     @require_auth

@@ -1351,17 +1351,14 @@ function syncOverlay() {
 }
 
 function playInside(url) {
-  if (!url) return null;
-  const absolute = new URL(url, location.href).href;
-  if (!state.inlineAudio || state.inlineAudio.src !== absolute) {
-    state.inlineAudio?.pause();
-    state.inlineAudio = new Audio(url);
-    state.inlineAudio.loop = true;
-    state.inlineAudio.playsInline = true;
-  }
-  stopOtherAudio(state.inlineAudio);
-  state.inlineAudio.play().catch(() => {});
-  return state.inlineAudio;
+  const audio = warmSound(url);
+  if (!audio) return null;
+  if (state.storyAudio && state.storyAudio !== audio && !state.storyAudio.paused) state.storyAudio.pause();
+  if (state.snapAudio && state.snapAudio !== audio && !state.snapAudio.paused) state.snapAudio.pause();
+  state.inlineAudio = audio;
+  try { audio.currentTime = 0; } catch {}
+  audio.play().catch(() => {});
+  return audio;
 }
 
 function openChatMedia(message) {
@@ -1672,10 +1669,11 @@ function chooseSnapSound(sound) {
   stopSnapAudio();
   const sticker = $("#soundSticker");
   if (sound?.audio_url) {
-    stopOtherAudio();
-    state.snapAudio = new Audio(sound.audio_url);
-    state.snapAudio.loop = true;
-    state.snapAudio.play().catch(() => {});
+    const audio = warmSound(sound.audio_url);
+    if (state.storyAudio && state.storyAudio !== audio) state.storyAudio.pause();
+    state.snapAudio = audio;
+    try { audio.currentTime = 0; } catch {}
+    audio.play().catch(() => {});
     sticker.textContent = `♫ ${sound.name}`;
     sticker.style.left = "50%";
     sticker.style.top = "72%";
@@ -1888,6 +1886,51 @@ function renderStreakFeed(items) {
     button.addEventListener("click", () => openStory(index));
     container.append(button);
   });
+  warmFeed(items);
+}
+
+function warmSound(url) {
+  if (!url) return null;
+  const key = new URL(url, location.href).href;
+  if (!state.warmAudio) state.warmAudio = new Map();
+  let audio = state.warmAudio.get(key);
+  if (!audio) {
+    audio = new Audio();
+    audio.preload = "auto";
+    audio.loop = true;
+    audio.playsInline = true;
+    audio.src = key;
+    try { audio.load(); } catch {}
+    state.warmAudio.set(key, audio);
+  }
+  return audio;
+}
+
+function warmImage(url) {
+  if (!url) return;
+  if (!state.warmImages) state.warmImages = new Set();
+  if (state.warmImages.has(url)) return;
+  state.warmImages.add(url);
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+}
+
+function warmStory(item) {
+  if (!item) return;
+  warmSound(item.sound_url);
+  storySlides(item).forEach((slide) => {
+    const kind = slide.media_type || "";
+    if (kind === "video" || String(kind).startsWith("video")) return;
+    warmImage(slide.media_url);
+  });
+}
+
+function warmFeed(items) {
+  (items || []).forEach((item, index) => {
+    warmSound(item.sound_url);
+    if (index < 8) warmStory(item);
+  });
 }
 
 function storySlides(item) {
@@ -1896,13 +1939,20 @@ function storySlides(item) {
 }
 
 function openStory(index) {
+  const item = state.storyItems[index];
+  if (!item) {
+    closeStory();
+    return;
+  }
   state.storyCursor = index;
   state.storySlide = 0;
+  state.soundStory = null;
   $("#storyViewer").classList.remove("hidden");
   syncOverlay();
+  warmStory(item);
+  warmStory(state.storyItems[index + 1]);
   showStorySlide();
-  const item = state.storyItems[index];
-  if (item && item.sender_id !== state.me?.id && !item.seen) {
+  if (item.sender_id !== state.me?.id && !item.seen) {
     item.seen = true;
     api(`/api/social/streaks/${item.id}/view`, { method: "POST", body: {} }).catch(() => {});
   }
@@ -1910,12 +1960,15 @@ function openStory(index) {
 
 function closeStory() {
   clearTimeout(state.storyTimer);
+  clearTimeout(state.storyHoldTimer);
   state.storyAudio?.pause();
   state.storyAudio = null;
+  state.soundStory = null;
   const video = $("#storyVideo");
-  video.pause();
-  video.classList.add("hidden");
-  $("#storyViewer").classList.add("hidden");
+  if (video && !video.paused) video.pause();
+  video?.classList.add("hidden");
+  $("#storyViewer")?.classList.add("hidden");
+  $("#storyViewer")?.classList.remove("holding");
   syncOverlay();
   loadStreakFeed();
 }
@@ -1957,37 +2010,48 @@ function showStorySlide() {
     }
   }
   const slide = storySlides(state.storyItems[state.storyCursor])[state.storySlide];
-  const progress = $("#storyProgress");
-  progress.replaceChildren();
-  storySlides(state.storyItems[state.storyCursor]).forEach((_entry, index) => {
-    const bar = document.createElement("span");
-    if (index <= state.storySlide) bar.className = "seen";
-    progress.append(bar);
-  });
-  const who = $("#storyWho");
-  who.replaceChildren();
-  const avatar = document.createElement("div");
-  avatar.className = "avatar";
   const current = state.storyItems[state.storyCursor];
-  setAvatar(avatar, {
-    username: current.username || current.sender_name,
-    role: current.role || current.sender_role || "user",
-    avatar_url: current.avatar_url,
+  const slidesNow = storySlides(current);
+  const progress = $("#storyProgress");
+  if (progress.childElementCount !== slidesNow.length) {
+    progress.replaceChildren();
+    slidesNow.forEach(() => progress.append(document.createElement("span")));
+  }
+  [...progress.children].forEach((bar, index) => {
+    bar.className = index < state.storySlide ? "seen" : index === state.storySlide ? "current" : "";
   });
-  const label = document.createElement("div");
-  const title = document.createElement("strong");
-  title.textContent = current.username || current.sender_name || "";
-  const detail = document.createElement("small");
-  const people = (current.recipients || []).map((person) => person.username).filter(Boolean);
-  detail.textContent = current.audience === "global" ? "عام" : (people.join("، ") || "لشخص");
-  label.append(title, detail);
-  who.append(avatar, label);
-  const mine = current.sender_id === state.me?.id || state.me?.role === "developer";
-  $("#deleteStory").classList.toggle("hidden", !mine);
+  if (state.paintedStory !== state.storyCursor) {
+    state.paintedStory = state.storyCursor;
+    const who = $("#storyWho");
+    who.replaceChildren();
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    setAvatar(avatar, {
+      username: current.username || current.sender_name,
+      role: current.role || current.sender_role || "user",
+      avatar_url: current.avatar_url,
+    });
+    const label = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = current.username || current.sender_name || "";
+    const detail = document.createElement("small");
+    const people = (current.recipients || []).map((person) => person.username).filter(Boolean);
+    detail.textContent = current.audience === "global" ? "عام" : (people.join("، ") || "لشخص");
+    label.append(title, detail);
+    who.append(avatar, label);
+    const mine = current.sender_id === state.me?.id || state.me?.role === "developer";
+    $("#deleteStory").classList.toggle("hidden", !mine);
+  }
   paintStoryMeta(current);
+  const storyKey = current.story_key || current.id;
+  playStorySound(current, state.soundStory !== storyKey);
+  state.soundStory = storyKey;
   const image = $("#storyImage");
   const video = $("#storyVideo");
   const kind = slide.media_type || "";
+  const nextSlide = slidesNow[state.storySlide + 1];
+  const nextKind = nextSlide?.media_type || "";
+  if (nextSlide && nextKind !== "video" && !String(nextKind).startsWith("video")) warmImage(nextSlide.media_url);
   if (kind === "video" || kind.startsWith("video")) {
     image.classList.add("hidden");
     video.classList.remove("hidden");
@@ -1996,47 +2060,95 @@ function showStorySlide() {
     const level = Number(slide.video_volume ?? current.video_volume ?? 1);
     video.volume = Number.isFinite(level) ? level : 1;
     video.onended = null;
-    keepStorySound(current);
-    video.play().then(() => keepStorySound(current)).catch(() => {});
+    video.play().then(() => playStorySound(current, false)).catch(() => {});
   } else {
-    video.pause();
+    if (!video.paused) {
+      video.addEventListener("pause", () => playStorySound(current, false), { once: true });
+      video.pause();
+    }
     video.classList.add("hidden");
     image.classList.remove("hidden");
-    image.src = slide.media_url;
-    keepStorySound(current);
+    if (image.src !== new URL(slide.media_url, location.href).href) image.src = slide.media_url;
   }
   const soundMark = $("#storySound");
   if (current.sound_name && current.sound_x != null && current.sound_y != null) {
     soundMark.textContent = `♫ ${current.sound_name}`;
     soundMark.style.left = `${current.sound_x}%`;
     soundMark.style.top = `${current.sound_y}%`;
+    soundMark.classList.add("live");
     soundMark.classList.remove("hidden");
   } else {
+    soundMark.classList.remove("live");
     soundMark.classList.add("hidden");
   }
   $("#storyCaption").textContent = current.caption || "";
 }
 
-function keepStorySound(current) {
+function playStorySound(current, restart) {
   if (!current?.sound_url) {
-    state.storyAudio?.pause();
+    if (state.storyAudio && !state.storyAudio.paused) state.storyAudio.pause();
     state.storyAudio = null;
     return;
   }
-  const absolute = new URL(current.sound_url, location.href).href;
-  if (!state.storyAudio || state.storyAudio.src !== absolute) {
-    state.storyAudio?.pause();
-    state.storyAudio = new Audio(current.sound_url);
-    state.storyAudio.loop = true;
-    state.storyAudio.playsInline = true;
+  const audio = warmSound(current.sound_url);
+  const same = state.storyAudio === audio;
+  if (same && !restart && !audio.paused) return;
+  if (state.snapAudio && state.snapAudio !== audio && !state.snapAudio.paused) state.snapAudio.pause();
+  if (state.inlineAudio && state.inlineAudio !== audio && !state.inlineAudio.paused) state.inlineAudio.pause();
+  if (state.storyAudio && state.storyAudio !== audio && !state.storyAudio.paused) state.storyAudio.pause();
+  state.storyAudio = audio;
+  if (restart) {
+    try { audio.currentTime = 0; } catch {}
   }
-  stopOtherAudio(state.storyAudio);
-  if (state.storyAudio.paused) state.storyAudio.play().catch(() => {});
+  if (audio.paused || restart) audio.play().catch(() => {});
 }
 
+function stepStory(delta) {
+  if (state.storySuppress) {
+    state.storySuppress = false;
+    return;
+  }
+  state.storySlide += delta;
+  showStorySlide();
+}
+function bindStoryHold(button) {
+  if (!button || button.dataset.hold) return;
+  button.dataset.hold = "1";
+  button.addEventListener("pointerdown", () => {
+    clearTimeout(state.storyHoldTimer);
+    state.storyHoldTimer = setTimeout(() => {
+      state.storySuppress = true;
+      $("#storyViewer")?.classList.add("holding");
+      state.storyAudio?.pause();
+      const video = $("#storyVideo");
+      if (video && !video.classList.contains("hidden") && !video.paused) video.pause();
+    }, 170);
+  });
+  const resume = (keepSuppress) => {
+    clearTimeout(state.storyHoldTimer);
+    if (!$("#storyViewer")?.classList.contains("holding")) return;
+    $("#storyViewer").classList.remove("holding");
+    if (!keepSuppress) state.storySuppress = false;
+    const video = $("#storyVideo");
+    if (video && !video.classList.contains("hidden")) video.play().catch(() => {});
+    if (state.storyAudio?.paused) state.storyAudio.play().catch(() => {});
+  };
+  button.addEventListener("pointerup", () => resume(true));
+  button.addEventListener("pointercancel", () => resume(false));
+  button.addEventListener("pointerleave", () => resume(false));
+}
 $("#closeStory").addEventListener("click", closeStory);
-$("#storyNext").addEventListener("click", () => { state.storySlide += 1; showStorySlide(); });
-$("#storyPrev").addEventListener("click", () => { state.storySlide -= 1; showStorySlide(); });
+$("#storyNext").addEventListener("click", () => stepStory(1));
+$("#storyBack")?.addEventListener("click", () => stepStory(-1));
+$("#storyPrev").addEventListener("click", () => stepStory(-1));
+bindStoryHold($("#storyNext"));
+bindStoryHold($("#storyBack"));
+document.addEventListener("keydown", (event) => {
+  if ($("#storyViewer")?.classList.contains("hidden")) return;
+  if (event.key === "ArrowRight") stepStory(1);
+  if (event.key === "ArrowLeft") stepStory(-1);
+  if (event.key === "Escape") closeStory();
+});
 $("#saveStory").addEventListener("click", async () => {
   const item = state.storyItems[state.storyCursor];
   if (!item || item.sender_id === state.me?.id) return;
@@ -2269,6 +2381,7 @@ async function loadSounds(scope = document.querySelector("[data-sound-tab].activ
     ]);
     const allSounds = soundData.sounds || soundData.items || [];
     state.librarySounds = allSounds;
+    allSounds.forEach((sound) => warmSound(sound.audio_url));
     const sounds = scope === "mine"
       ? allSounds.filter((sound) => sound.owner_id === state.me.id && sound.visibility === "private")
       : scope === "saved"
