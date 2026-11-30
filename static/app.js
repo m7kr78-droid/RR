@@ -1998,7 +1998,13 @@ function showStorySlide() {
   }
   const slides = storySlides(item);
   if (state.storySlide >= slides.length) {
-    openStory(state.storyCursor + 1);
+    const next = state.storyCursor + 1;
+    if (state.storyItems[next]) {
+      state.paintedStory = null;
+      openStory(next);
+    } else {
+      closeStory();
+    }
     return;
   }
   if (state.storySlide < 0) {
@@ -2145,8 +2151,8 @@ bindStoryHold($("#storyNext"));
 bindStoryHold($("#storyBack"));
 document.addEventListener("keydown", (event) => {
   if ($("#storyViewer")?.classList.contains("hidden")) return;
-  if (event.key === "ArrowRight") stepStory(1);
-  if (event.key === "ArrowLeft") stepStory(-1);
+  if (event.key === "ArrowLeft") stepStory(1);
+  if (event.key === "ArrowRight") stepStory(-1);
   if (event.key === "Escape") closeStory();
 });
 $("#saveStory").addEventListener("click", async () => {

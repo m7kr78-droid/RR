@@ -337,8 +337,8 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 #storyWho small { color: rgba(255,255,255,.75); font-size: 10px; }
 .story-viewer header #storyPrev { position: static; width: auto; height: auto; }
 .story-viewer #storyBack, .story-viewer #storyNext { position: absolute; top: 80px; bottom: 150px; z-index: 2; background: transparent; border: 0; padding: 0; }
-.story-viewer #storyBack { left: 0; width: 36%; }
-.story-viewer #storyNext { right: 0; width: 64%; }
+.story-viewer #storyNext { left: 0; right: auto; width: 64%; }
+.story-viewer #storyBack { right: 0; left: auto; width: 36%; }
 .story-viewer.holding::after { content: "متوقف"; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; padding: 10px 16px; border-radius: 999px; background: rgba(0,0,0,.55); font-weight: 800; }
 .story-hint { color: rgba(255,255,255,.72); font-size: 11px; text-align: center; }
 #storySound.live { box-shadow: 0 0 0 0 rgba(255,122,69,.7); animation: sound-live 1.4s ease-out infinite; }
