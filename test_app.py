@@ -802,6 +802,74 @@ class RRAppTests(unittest.TestCase):
         )
         self.assertFalse(removed.get_json()["saved"])
 
+    def test_phone_audio_video_volume_and_saved_story_sound(self):
+        self.register("يرفع صوت")
+        token = self.csrf()
+        listener = self.app.test_client()
+        listener.post("/api/register", json={"username": "يحفظ ستريك", "password": "password123"})
+        listener_id = listener.get("/api/me").get_json()["user"]["id"]
+        listener_token = listener.get("/api/me").get_json()["csrf_token"]
+        for name, mime, filename in (
+            ("صوت كودك", "audio/webm;codecs=opus", "clip.webm"),
+            ("صوت جوال", "application/octet-stream", "voice.m4a"),
+            ("صوت AAC", "audio/aac", "note.aac"),
+        ):
+            created = self.client.post(
+                "/api/social/sounds",
+                data={
+                    "audio": (BytesIO(b"phone-audio"), filename, mime),
+                    "name": name,
+                    "visibility": "private",
+                },
+                headers={"X-CSRF-Token": token},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(created.status_code, 201, created.get_data(as_text=True))
+        sound_id = created.get_json()["id"]
+        streak = self.client.post(
+            "/api/social/streaks",
+            data={
+                "media": [
+                    (BytesIO(b"frame-one"), "one.jpg", "image/jpeg"),
+                    (BytesIO(b"frame-video"), "clip.mp4", "video/mp4"),
+                ],
+                "origin": "gallery",
+                "audience": "direct",
+                "recipients": f"[{listener_id}]",
+                "sound_id": str(sound_id),
+                "sound_x": "20",
+                "sound_y": "70",
+                "video_volume": "0.25",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(streak.status_code, 201, streak.get_data(as_text=True))
+        post_id = streak.get_json()["id"]
+        posts = listener.get("/api/social/streaks").get_json()["posts"]
+        story = next(item for item in posts if any(slide["id"] == post_id for slide in item["slides"]))
+        video = next(slide for slide in story["slides"] if slide["media_type"] == "video")
+        self.assertEqual(video["video_volume"], 0.25)
+        self.assertEqual(story["sound_name"], "صوت AAC")
+        played = listener.get(story["sound_url"])
+        self.assertEqual(played.status_code, 200)
+        stranger = self.app.test_client()
+        stranger.post("/api/register", json={"username": "ما يسمع", "password": "password123"})
+        self.assertEqual(stranger.get(story["sound_url"]).status_code, 403)
+        saved = listener.post(
+            f"/api/social/streaks/{post_id}/save",
+            headers={"X-CSRF-Token": listener_token},
+        )
+        self.assertTrue(saved.get_json()["saved"])
+        chat = listener.get(f"/api/messages/{self.client.get('/api/me').get_json()['user']['id']}").get_json()["messages"]
+        photos = [item for item in chat if item.get("image_url")]
+        self.assertEqual(len(photos), 2)
+        self.assertTrue(all(item["sound_url"] == story["sound_url"] for item in photos))
+        self.assertTrue(all(item["sound_name"] == "صوت AAC" for item in photos))
+        video_message = next(item for item in photos if item["image_url"].endswith(".mp4"))
+        self.assertEqual(video_message["video_volume"], 0.25)
+        self.assertEqual(listener.get(photos[0]["image_url"]).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

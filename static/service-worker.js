@@ -1,4 +1,4 @@
-const CACHE = "rr-shell-v16";
+const CACHE = "rr-shell-v17";
 const SHELL = [
   "/static/styles.css",
   "/static/app.js",

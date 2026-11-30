@@ -353,7 +353,13 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .topic-picker button { background: rgba(255,255,255,.06); }
 #saveStory.hidden { display: none; }
 .message-bubble .reply-quote { margin: 0 0 6px; padding: 6px 8px; border-right: 3px solid rgba(255,255,255,.7); border-radius: 8px; background: rgba(0,0,0,.18); color: rgba(255,255,255,.86); font-size: 11px; }
-.message-bubble .message-photo, .message-bubble video { display: block; width: min(240px, 70vw); max-height: 320px; object-fit: cover; border-radius: 12px; margin-bottom: 6px; }
+.message-bubble .message-photo, .message-bubble video.message-photo { display: block; width: min(280px, 78vw); max-height: 460px; object-fit: contain; background: #0c0e14; border-radius: 12px; margin-bottom: 6px; cursor: pointer; }
+.message-sound { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px; border: 0; border-radius: 999px; background: rgba(0,0,0,.28); color: inherit; padding: 6px 10px; font-weight: 800; cursor: pointer; }
+#chatMediaViewer { z-index: 90; }
+#chatMediaViewer .story-foot label { display: block; color: #fff; font-size: 12px; }
+#chatMediaViewer input[type="range"] { width: min(240px, 70vw); accent-color: #ff7a45; }
+.sound-file-label { display: block; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.sound-file-label input { display: block; margin-top: 6px; width: 100%; }
 .message-bubble.selected { outline: 2px solid #fff; }
 .reply-bar { display: flex; align-items: center; gap: 8px; margin: 0 16px; padding: 8px 10px; border-radius: 12px 12px 0 0; background: #1c2230; }
 .reply-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }

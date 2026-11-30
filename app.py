@@ -179,6 +179,14 @@ def init_db():
         db.execute("ALTER TABLE messages ADD COLUMN reply_to INTEGER")
     if "image_name" not in message_columns:
         db.execute("ALTER TABLE messages ADD COLUMN image_name TEXT")
+    if "sound_id" not in message_columns:
+        db.execute("ALTER TABLE messages ADD COLUMN sound_id INTEGER")
+    if "sound_x" not in message_columns:
+        db.execute("ALTER TABLE messages ADD COLUMN sound_x REAL")
+    if "sound_y" not in message_columns:
+        db.execute("ALTER TABLE messages ADD COLUMN sound_y REAL")
+    if "video_volume" not in message_columns:
+        db.execute("ALTER TABLE messages ADD COLUMN video_volume REAL")
     existing = db.execute(
         "SELECT id FROM users WHERE username = ? COLLATE NOCASE", ("RR",)
     ).fetchone()
@@ -533,6 +541,14 @@ def decorate_message(db, message):
         ).fetchone()
         if parent is not None:
             item["reply_body"] = parent["body"] or "صورة"
+    if item.get("sound_id"):
+        sound = db.execute(
+            "SELECT id, name FROM social_sounds WHERE id = ?",
+            (item["sound_id"],),
+        ).fetchone()
+        if sound is not None:
+            item["sound_name"] = sound["name"]
+            item["sound_url"] = f"/api/social/sounds/{sound['id']}/file"
     return item
 
 

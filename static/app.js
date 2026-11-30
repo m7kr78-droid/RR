@@ -347,17 +347,33 @@ function addMessage(message) {
     bubble.append(quote);
   }
   if (message.image_url) {
-    const video = /\.(mp4|webm)(\?|$)/i.test(message.image_url);
+    const video = /\.(mp4|webm|mov|m4v|3gp)(\?|$)/i.test(message.image_url);
     const media = document.createElement(video ? "video" : "img");
     media.className = "message-photo";
     media.src = message.image_url;
     if (video) {
       media.controls = true;
       media.playsInline = true;
+      media.volume = Number(message.video_volume ?? 1);
     } else {
       media.alt = "صورة محفوظة";
     }
+    media.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openChatMedia(message);
+    });
     bubble.append(media);
+  }
+  if (message.sound_url) {
+    const sound = document.createElement("button");
+    sound.type = "button";
+    sound.className = "message-sound";
+    sound.textContent = `♫ ${message.sound_name || "صوت الستريك"}`;
+    sound.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openChatMedia(message);
+    });
+    bubble.append(sound);
   }
   const text = document.createElement("p");
   text.textContent = message.body;
@@ -1330,8 +1346,76 @@ $("#streakMediaInput").addEventListener("change", () => {
 function syncOverlay() {
   const camera = !$("#streakComposer")?.classList.contains("hidden");
   const story = !$("#storyViewer")?.classList.contains("hidden");
-  document.querySelector(".app-shell")?.classList.toggle("overlay-open", camera || story);
+  const chatMedia = !$("#chatMediaViewer")?.classList.contains("hidden");
+  document.querySelector(".app-shell")?.classList.toggle("overlay-open", camera || story || chatMedia);
 }
+
+function playInside(url) {
+  if (!url) return null;
+  const absolute = new URL(url, location.href).href;
+  if (!state.inlineAudio || state.inlineAudio.src !== absolute) {
+    state.inlineAudio?.pause();
+    state.inlineAudio = new Audio(url);
+    state.inlineAudio.loop = true;
+    state.inlineAudio.playsInline = true;
+  }
+  stopOtherAudio(state.inlineAudio);
+  state.inlineAudio.play().catch(() => {});
+  return state.inlineAudio;
+}
+
+function openChatMedia(message) {
+  const viewer = $("#chatMediaViewer");
+  const image = $("#chatMediaImage");
+  const video = $("#chatMediaVideo");
+  const sticker = $("#chatMediaSticker");
+  const volumeWrap = $("#chatVideoVolumeWrap");
+  if (!viewer || !message?.image_url) return;
+  const isVideo = /\.(mp4|webm|mov|m4v|3gp)(\?|$)/i.test(message.image_url);
+  image.classList.toggle("hidden", isVideo);
+  video.classList.toggle("hidden", !isVideo);
+  if (isVideo) {
+    image.removeAttribute("src");
+    video.src = message.image_url;
+    video.volume = Number(message.video_volume ?? 1);
+    $("#chatVideoVolume").value = String(video.volume);
+    volumeWrap.classList.remove("hidden");
+    video.play().catch(() => {});
+  } else {
+    video.pause();
+    video.removeAttribute("src");
+    image.src = message.image_url;
+    volumeWrap.classList.add("hidden");
+  }
+  if (message.sound_name && message.sound_x != null && message.sound_y != null) {
+    sticker.textContent = `♫ ${message.sound_name}`;
+    sticker.style.left = `${message.sound_x}%`;
+    sticker.style.top = `${message.sound_y}%`;
+    sticker.classList.remove("hidden");
+  } else {
+    sticker.classList.add("hidden");
+  }
+  $("#chatMediaTitle").textContent = message.sound_name ? `♫ ${message.sound_name}` : "الصورة كاملة";
+  viewer.classList.remove("hidden");
+  syncOverlay();
+  if (message.sound_url) playInside(message.sound_url);
+}
+
+function closeChatMedia() {
+  $("#chatMediaViewer")?.classList.add("hidden");
+  $("#chatMediaVideo")?.pause();
+  state.inlineAudio?.pause();
+  syncOverlay();
+}
+$("#closeChatMedia")?.addEventListener("click", closeChatMedia);
+$("#snapVideoVolume")?.addEventListener("input", () => {
+  const playback = $("#snapPlayback");
+  if (playback) playback.volume = Number($("#snapVideoVolume").value);
+});
+$("#chatVideoVolume")?.addEventListener("input", () => {
+  const video = $("#chatMediaVideo");
+  if (video) video.volume = Number($("#chatVideoVolume").value);
+});
 
 async function openSnap() {
   $("#streakComposer").classList.remove("hidden");
@@ -1438,11 +1522,15 @@ function setSocialMedia(file, append = false) {
     still.classList.add("hidden");
     playback.classList.remove("hidden");
     playback.src = url;
-    stopOtherAudio(playback);
-    playback.play().catch(() => {});
+    playback.volume = Number($("#snapVideoVolume")?.value || 1);
+    playback.play().then(() => {
+      if (state.snapAudio?.paused) state.snapAudio.play().catch(() => {});
+    }).catch(() => {});
+    $("#snapVideoVolumeWrap")?.classList.remove("hidden");
   } else {
     playback.pause();
     playback.classList.add("hidden");
+    $("#snapVideoVolumeWrap")?.classList.add("hidden");
     still.classList.remove("hidden");
     studio.classList.add("manual-crop");
     still.onload = () => fitCrop(still, studio);
@@ -1703,6 +1791,8 @@ function resetStreakComposer() {
   state.snapSource = null;
   state.socialOrigin = "gallery";
   $("#snapSizeSheet")?.classList.add("hidden");
+  $("#snapVideoVolumeWrap")?.classList.add("hidden");
+  if ($("#snapVideoVolume")) $("#snapVideoVolume").value = "1";
   if ($("#snapStill")) $("#snapStill").style.clipPath = "";
 }
 
@@ -1737,6 +1827,9 @@ $("#sendStreak").addEventListener("click", async () => {
   form.append("origin", state.socialOrigin);
   form.append("caption", $("#streakCaption").value);
   form.append("sound_id", $("#streakSound").value);
+  if (state.snapSlides.some((file) => file.type.startsWith("video/"))) {
+    form.append("video_volume", $("#snapVideoVolume")?.value || "1");
+  }
   $("#sendStreak").disabled = true;
   try {
     await api("/api/social/streaks", { method: "POST", body: form });
@@ -1898,15 +1991,19 @@ function showStorySlide() {
   if (kind === "video" || kind.startsWith("video")) {
     image.classList.add("hidden");
     video.classList.remove("hidden");
-    video.src = slide.media_url;
+    const nextSrc = new URL(slide.media_url, location.href).href;
+    if (video.src !== nextSrc) video.src = slide.media_url;
+    const level = Number(slide.video_volume ?? current.video_volume ?? 1);
+    video.volume = Number.isFinite(level) ? level : 1;
     video.onended = null;
-    stopOtherAudio(video);
-    video.play().catch(() => {});
+    keepStorySound(current);
+    video.play().then(() => keepStorySound(current)).catch(() => {});
   } else {
     video.pause();
     video.classList.add("hidden");
     image.classList.remove("hidden");
     image.src = slide.media_url;
+    keepStorySound(current);
   }
   const soundMark = $("#storySound");
   if (current.sound_name && current.sound_x != null && current.sound_y != null) {
@@ -1918,15 +2015,23 @@ function showStorySlide() {
     soundMark.classList.add("hidden");
   }
   $("#storyCaption").textContent = current.caption || "";
-  state.storyAudio?.pause();
-  if (current.sound_url) {
-    if (!state.storyAudio || state.storyAudio.src !== new URL(current.sound_url, location.href).href) {
-      state.storyAudio = new Audio(current.sound_url);
-      state.storyAudio.loop = true;
-    }
-    stopOtherAudio(state.storyAudio);
-    state.storyAudio.play().catch(() => {});
+}
+
+function keepStorySound(current) {
+  if (!current?.sound_url) {
+    state.storyAudio?.pause();
+    state.storyAudio = null;
+    return;
   }
+  const absolute = new URL(current.sound_url, location.href).href;
+  if (!state.storyAudio || state.storyAudio.src !== absolute) {
+    state.storyAudio?.pause();
+    state.storyAudio = new Audio(current.sound_url);
+    state.storyAudio.loop = true;
+    state.storyAudio.playsInline = true;
+  }
+  stopOtherAudio(state.storyAudio);
+  if (state.storyAudio.paused) state.storyAudio.play().catch(() => {});
 }
 
 $("#closeStory").addEventListener("click", closeStory);
@@ -2005,6 +2110,10 @@ function clampSoundTrim() {
 
 async function prepareSoundTrim(file) {
   resetSoundTrim();
+  if (file.size > 8 * 1024 * 1024) {
+    toast("الملف ينحفظ داخل RR بدون قص عشان ما يطول");
+    return;
+  }
   try {
     const ctx = new AudioContext();
     const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
@@ -2021,7 +2130,7 @@ async function prepareSoundTrim(file) {
     $("#soundTrim").classList.remove("hidden");
     clampSoundTrim();
   } catch {
-    toast("تعذّر قراءة الصوت للقص، سيُحفظ الملف كما هو");
+    toast("القص ما اشتغل على هالملف، وبينحفظ داخل RR مثل ما هو");
   }
 }
 
@@ -2204,6 +2313,8 @@ function renderSounds(sounds, scope = "public") {
     meta.append(name, creator);
     const audio = document.createElement("audio");
     audio.controls = true;
+    audio.preload = "none";
+    audio.playsInline = true;
     audio.src = sound.audio_url || sound.url || `/api/social/media/${encodeURIComponent(sound.filename)}`;
     audio.addEventListener("play", () => stopOtherAudio(audio));
     card.append(meta, audio);

@@ -252,6 +252,9 @@
           <strong>أبعاد الصورة</strong>
           <small id="snapSizeLabel">عجلة الماوس تكبّر على الكمبيوتر، وإصبعين على الجوال. اسحب الصورة للمكان.</small>
         </section>
+        <label id="snapVideoVolumeWrap" class="snap-size hidden">صوت الفيديو
+          <input id="snapVideoVolume" type="range" min="0" max="1" step="0.05" value="1">
+        </label>
         <section id="snapSoundSheet" class="snap-sheet hidden">
           <h3>تبي تضيف صوت؟</h3>
           <button id="clearSnapSound" class="secondary-button" type="button">بدون صوت</button>
@@ -303,8 +306,11 @@
         <button id="newSoundButton" class="primary-small" type="button">إنشاء صوت</button>
       </header>
       <section id="soundComposer" class="feature-composer hidden">
-        <input id="soundFile" type="file" accept="audio/*">
-        <button id="recordSoundButton" class="secondary-button" type="button">بدء تسجيل صوت</button>
+        <button id="recordSoundButton" class="secondary-button" type="button">تسجيل من داخل RR</button>
+        <label class="sound-file-label">أو اختر ملفًا من الجوال
+          <input id="soundFile" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.webm,.3gp,.amr,.flac,.caf">
+        </label>
+        <small>التسجيل والتشغيل يصير داخل RR. الملفات المقبولة: mp3 و m4a و aac و wav.</small>
         <div id="soundTrim" class="trim-box hidden">
           <audio id="soundPreview" controls></audio>
           <label>بداية القص <input id="soundTrimStart" type="range" min="0" max="1" value="0" step="0.1"></label>
@@ -435,6 +441,21 @@
       </div>
     </section>
   </div>
+
+  <section id="chatMediaViewer" class="story-viewer hidden">
+    <header>
+      <strong id="chatMediaTitle">الصورة</strong>
+      <button id="closeChatMedia" type="button">إغلاق</button>
+    </header>
+    <img id="chatMediaImage" alt="">
+    <video id="chatMediaVideo" playsinline controls class="hidden"></video>
+    <div id="chatMediaSticker" class="sound-sticker hidden"></div>
+    <footer class="story-foot">
+      <label id="chatVideoVolumeWrap" class="hidden">صوت الفيديو
+        <input id="chatVideoVolume" type="range" min="0" max="1" step="0.05" value="1">
+      </label>
+    </footer>
+  </section>
 
   <div id="toast" class="toast" role="status"></div>
 </body>

@@ -30,15 +30,45 @@ VIDEO_TYPES = {
     "video/mp4": ".mp4",
     "video/webm": ".webm",
     "video/quicktime": ".mov",
+    "video/3gpp": ".3gp",
+    "video/3gp": ".3gp",
 }
 AUDIO_TYPES = {
     "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
     "audio/mp4": ".m4a",
     "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/aac": ".aac",
+    "audio/x-aac": ".aac",
+    "audio/aacp": ".aac",
     "audio/ogg": ".ogg",
+    "audio/opus": ".ogg",
     "audio/wav": ".wav",
     "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
     "audio/webm": ".webm",
+    "audio/3gpp": ".3gp",
+    "audio/3gp": ".3gp",
+    "audio/amr": ".amr",
+    "audio/flac": ".flac",
+    "audio/x-flac": ".flac",
+    "audio/x-caf": ".caf",
+}
+GENERIC_MIME = {"", "application/octet-stream", "binary/octet-stream", "application/binary"}
+IMAGE_EXT = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".webp": "image/webp", ".gif": "image/gif",
+}
+VIDEO_EXT = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
+    ".mov": "video/quicktime", ".3gp": "video/3gpp",
+}
+AUDIO_EXT = {
+    ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
+    ".wav": "audio/wav", ".webm": "audio/webm", ".3gp": "audio/3gpp",
+    ".amr": "audio/amr", ".flac": "audio/flac", ".caf": "audio/x-caf",
 }
 SOCIAL_ROLES = {"user", "developer", "helper"}
 GAME_TYPES = {"xo", "uno", "seenjeem", "baloot"}
@@ -625,6 +655,8 @@ def register_social_games(
             init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_x REAL")
         if "sound_y" not in streak_columns:
             init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_y REAL")
+        if "video_volume" not in streak_columns:
+            init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN video_volume REAL")
         room_columns = {
             row[1] for row in init_connection.execute("PRAGMA table_info(social_game_rooms)")
         }
@@ -684,13 +716,53 @@ def register_social_games(
     def save_upload(storage, allowed, folder):
         if storage is None:
             return None
-        mime = (storage.mimetype or "").lower()
+        mime = (storage.mimetype or "").split(";")[0].strip().lower()
         suffix = allowed.get(mime)
+        ext = Path(storage.filename or "").suffix.lower()
+        extensions = (
+            IMAGE_EXT if allowed is IMAGE_TYPES
+            else VIDEO_EXT if allowed is VIDEO_TYPES
+            else AUDIO_EXT if allowed is AUDIO_TYPES
+            else {}
+        )
+        if suffix is None and ext in extensions and (
+            mime in GENERIC_MIME or mime.startswith(("audio/", "video/", "image/"))
+        ):
+            mime = extensions[ext]
+            suffix = ".jpg" if ext == ".jpeg" else ext
+        if suffix is None and allowed is AUDIO_TYPES and mime.startswith("audio/"):
+            if "wav" in mime:
+                suffix, mime = ".wav", "audio/wav"
+            elif "webm" in mime:
+                suffix, mime = ".webm", "audio/webm"
+            elif "ogg" in mime or "opus" in mime:
+                suffix, mime = ".ogg", "audio/ogg"
+            elif "mpeg" in mime or "mp3" in mime:
+                suffix, mime = ".mp3", "audio/mpeg"
+            elif "3gp" in mime:
+                suffix, mime = ".3gp", "audio/3gpp"
+            else:
+                suffix, mime = ".m4a", "audio/mp4"
         if suffix is None:
             return None
         generated = secure_filename(f"{uuid.uuid4().hex}{suffix}")
         storage.save(folder / generated)
         return generated, mime
+
+    def classify_media(upload):
+        mime = (upload.mimetype or "").split(";")[0].strip().lower()
+        ext = Path(upload.filename or "").suffix.lower()
+        if mime in IMAGE_TYPES or (ext in IMAGE_EXT and mime in GENERIC_MIME):
+            return "photo", IMAGE_TYPES
+        if mime in VIDEO_TYPES or mime.startswith("video/") or (
+            ext in VIDEO_EXT and mime in GENERIC_MIME
+        ):
+            return "video", VIDEO_TYPES
+        if mime in AUDIO_TYPES or mime.startswith("audio/") or (
+            ext in AUDIO_EXT and mime in GENERIC_MIME
+        ):
+            return "audio", AUDIO_TYPES
+        return None, None
 
     def post_payload(row):
         item = dict(row)
@@ -731,6 +803,7 @@ def register_social_games(
                 "media_url": f"/api/social/media/{row['media_name']}",
                 "media_type": row["media_type"],
                 "mime_type": row["mime_type"],
+                "video_volume": row["video_volume"] if "video_volume" in row.keys() else None,
             })
         for item in groups:
             if not item["slides"]:
@@ -1086,8 +1159,9 @@ def register_social_games(
             body = (slide["caption"] or "").strip() or "ستريك محفوظ"
             cursor = db.execute(
                 """INSERT INTO messages
-                   (sender_id, recipient_id, body, is_developer, created_at, image_name)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                   (sender_id, recipient_id, body, is_developer, created_at, image_name,
+                    sound_id, sound_x, sound_y, video_volume)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     slide["sender_id"],
                     uid,
@@ -1095,6 +1169,10 @@ def register_social_games(
                     int(sender and sender["role"] in {"developer", "helper"}),
                     now(),
                     stored,
+                    slide["sound_id"],
+                    slide["sound_x"],
+                    slide["sound_y"],
+                    slide["video_volume"] if slide["media_type"] == "video" else None,
                 ),
             )
             message_id = cursor.lastrowid
@@ -1119,6 +1197,14 @@ def register_social_games(
         ).fetchone()
         payload = dict(message)
         payload["image_url"] = f"/api/message-images/{stored}"
+        if payload.get("sound_id"):
+            sound = db.execute(
+                "SELECT id, name FROM social_sounds WHERE id = ?",
+                (payload["sound_id"],),
+            ).fetchone()
+            if sound is not None:
+                payload["sound_name"] = sound["name"]
+                payload["sound_url"] = f"/api/social/sounds/{sound['id']}/file"
         socketio.emit("message:new", payload, to=f"user_{uid}")
         socketio.emit("message:sent", payload, to=f"user_{row['sender_id']}")
         viewer = current_user()
@@ -1140,14 +1226,8 @@ def register_social_games(
             return error("اختر من صورة إلى عشر صور")
         prepared = []
         for upload in uploads:
-            mime = (upload.mimetype or "").lower()
-            if mime in IMAGE_TYPES:
-                kind, allowed = "photo", IMAGE_TYPES
-            elif mime in VIDEO_TYPES:
-                kind, allowed = "video", VIDEO_TYPES
-            elif mime in AUDIO_TYPES:
-                kind, allowed = "audio", AUDIO_TYPES
-            else:
+            kind, allowed = classify_media(upload)
+            if kind is None:
                 return error("كل الملفات يجب أن تكون صورة أو فيديو أو تسجيلاً صوتياً")
             prepared.append((upload, kind, allowed))
         origin = str(request.form.get("origin", "")).strip().lower()
@@ -1162,6 +1242,10 @@ def register_social_games(
         else:
             sound_x = min(100.0, max(0.0, sound_x))
             sound_y = min(100.0, max(0.0, sound_y))
+        video_volume = request.form.get("video_volume", type=float)
+        if video_volume is None:
+            video_volume = 1.0
+        video_volume = min(1.0, max(0.0, video_volume))
         if origin not in {"camera", "gallery"}:
             return error("مصدر الملف يجب أن يكون الكاميرا أو المعرض")
         if audience not in {"global", "direct"}:
@@ -1204,9 +1288,13 @@ def register_social_games(
                 cursor = db.execute(
                     """INSERT INTO social_streak_posts
                        (sender_id, media_name, media_type, mime_type, origin, audience,
-                        caption, sent_at, sound_id, group_id, sound_x, sound_y)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (user_id(), filename, kind, mime, origin, audience, caption, sent_at, sound_id, group_id, sound_x, sound_y),
+                        caption, sent_at, sound_id, group_id, sound_x, sound_y, video_volume)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        user_id(), filename, kind, mime, origin, audience, caption, sent_at,
+                        sound_id, group_id, sound_x, sound_y,
+                        video_volume if kind == "video" else None,
+                    ),
                 )
                 post_id = cursor.lastrowid
                 db.executemany(
@@ -1346,7 +1434,7 @@ def register_social_games(
             return error("خصوصية الصوت غير صالحة")
         saved = save_upload(request.files.get("audio"), AUDIO_TYPES, sound_root)
         if saved is None:
-            return error("اختر ملفاً صوتياً مدعوماً")
+            return error("الصيغة ما انقبلت. استخدم mp3 أو m4a أو aac، أو سجّل الصوت من داخل RR")
         filename, mime = saved
         try:
             cursor = get_db().execute(
@@ -1373,7 +1461,24 @@ def register_social_games(
         ).fetchone()
         if row is None:
             return error("الصوت غير موجود", 404)
-        if row["visibility"] != "public" and row["owner_id"] != user_id():
+        uid = user_id()
+        allowed = row["visibility"] == "public" or row["owner_id"] == uid
+        if not allowed:
+            posts = get_db().execute(
+                """SELECT p.* FROM social_streak_posts p
+                   LEFT JOIN social_streak_recipients r ON r.post_id = p.id
+                   WHERE p.sound_id = ?
+                     AND (p.sender_id = ? OR p.audience = 'global' OR r.recipient_id = ?)""",
+                (sound_id, uid, uid),
+            ).fetchall()
+            allowed = any(streak_allowed(post, uid) for post in posts)
+        if not allowed:
+            allowed = get_db().execute(
+                """SELECT 1 FROM messages
+                   WHERE sound_id = ? AND (sender_id = ? OR recipient_id = ?)""",
+                (sound_id, uid, uid),
+            ).fetchone() is not None
+        if not allowed:
             return error("لا تملك صلاحية تشغيل هذا الصوت", 403)
         return send_from_directory(
             sound_root, row["file_name"], mimetype=row["mime_type"], max_age=3600
