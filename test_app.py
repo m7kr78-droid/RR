@@ -150,6 +150,22 @@ class RRAppTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_helper_can_open_games_and_streaks(self):
+        helper = self.app.test_client()
+        login = helper.post(
+            "/api/login",
+            json={"username": "روحي RR", "password": HELPER_PASSWORD},
+        )
+        token = login.get_json()["csrf_token"]
+        self.assertEqual(helper.get("/api/social/streaks").status_code, 200)
+        self.assertEqual(helper.get("/api/social/rooms").status_code, 200)
+        created = helper.post(
+            "/api/social/rooms",
+            json={"name": "لعبة روحي", "game_type": "xo", "visibility": "public"},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(created.status_code, 201)
+
     def test_streak_starts_after_both_users_message(self):
         self.register("ستريك أول")
         first_id = self.client.get("/api/me").get_json()["user"]["id"]

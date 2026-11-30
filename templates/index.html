@@ -183,6 +183,11 @@
           <span>＋</span><strong>اختر صورة أو افتح الكاميرا</strong>
         </label>
         <div id="postPreviewWrap" class="post-preview-wrap hidden"><img id="postPreview" alt="معاينة الصورة"></div>
+        <div id="postSizeControls" class="size-controls hidden">
+          <label>العرض <input id="postWidth" type="range" min="30" max="100" value="100"></label>
+          <label>الارتفاع <input id="postHeight" type="range" min="30" max="100" value="100"></label>
+          <small id="postSizeLabel">الأبعاد كاملة</small>
+        </div>
         <div class="filter-row">
           <button type="button" data-filter="none" class="active">عادي</button>
           <button type="button" data-filter="warm">دافئ</button>
@@ -225,6 +230,12 @@
           <button id="openSoundSheet" type="button">صوت</button>
           <button id="openSendSheet" type="button">إرسال</button>
         </div>
+        <section id="snapSizeSheet" class="snap-size hidden">
+          <strong>أبعاد الصورة</strong>
+          <label>العرض <input id="snapWidth" type="range" min="30" max="100" value="100"></label>
+          <label>الارتفاع <input id="snapHeight" type="range" min="30" max="100" value="100"></label>
+          <small id="snapSizeLabel">الأبعاد كاملة</small>
+        </section>
         <section id="snapSoundSheet" class="snap-sheet hidden">
           <h3>تبي تضيف صوت؟</h3>
           <button id="clearSnapSound" class="secondary-button" type="button">بدون صوت</button>
@@ -256,6 +267,13 @@
       <section id="soundComposer" class="feature-composer hidden">
         <input id="soundFile" type="file" accept="audio/*">
         <button id="recordSoundButton" class="secondary-button" type="button">بدء تسجيل صوت</button>
+        <div id="soundTrim" class="trim-box hidden">
+          <audio id="soundPreview" controls></audio>
+          <label>بداية القص <input id="soundTrimStart" type="range" min="0" max="1" value="0" step="0.1"></label>
+          <label>نهاية القص <input id="soundTrimEnd" type="range" min="0" max="1" value="1" step="0.1"></label>
+          <small id="soundTrimLabel">المقطع كامل</small>
+          <button id="previewSoundTrim" class="secondary-button" type="button">سماع المقطع</button>
+        </div>
         <input id="soundName" maxlength="50" placeholder="اسم الصوت">
         <input id="soundCreator" maxlength="50" placeholder="اسم صاحب الصوت (اختياري)">
         <select id="soundVisibility"><option value="public">صوت عام</option><option value="private">صوت خاص بي</option></select>

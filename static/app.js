@@ -107,8 +107,11 @@ function showApp() {
   $("#adminButton").classList.toggle("hidden", !["developer", "helper"].includes(state.me.role));
   $("#supportBanner").classList.toggle("hidden", !state.me.impersonating);
   const helperOnly = state.me.role === "helper";
-  $$('[data-view="photos"], [data-view="streak"], [data-view="sounds"], [data-view="games"], .call-button, #newPostButton').forEach((element) => {
+  $$('[data-view="photos"], .call-button, #newPostButton').forEach((element) => {
     element.classList.toggle("hidden", helperOnly);
+  });
+  $$('[data-view="streak"], [data-view="sounds"], [data-view="games"]').forEach((element) => {
+    element.classList.remove("hidden");
   });
   loadUsers();
   if (!helperOnly) loadPosts();
@@ -998,8 +1001,14 @@ $("#cancelPost").addEventListener("click", resetPostComposer);
 $("#postImage").addEventListener("change", () => {
   const file = $("#postImage").files[0];
   if (!file) return;
+  state.postSource = file;
+  resetSizeControls("post");
   $("#postPreview").src = URL.createObjectURL(file);
   $("#postPreviewWrap").classList.remove("hidden");
+  $("#postSizeControls").classList.remove("hidden");
+});
+["postWidth", "postHeight"].forEach((id) => {
+  $("#" + id).addEventListener("input", () => updateSizePreview("post"));
 });
 
 $$("[data-filter]").forEach((button) => button.addEventListener("click", () => {
@@ -1014,16 +1023,20 @@ function resetPostComposer() {
   $("#postCaption").value = "";
   $("#postPreview").src = "";
   $("#postPreviewWrap").classList.add("hidden");
+  $("#postSizeControls").classList.add("hidden");
+  state.postSource = null;
+  resetSizeControls("post");
   state.selectedFilter = "none";
   $$("[data-filter]").forEach((item) => item.classList.toggle("active", item.dataset.filter === "none"));
 }
 
 $("#publishPost").addEventListener("click", async () => {
-  const file = $("#postImage").files[0];
-  if (!file) {
+  const source = state.postSource || $("#postImage").files[0];
+  if (!source) {
     toast("اختر صورة أولاً");
     return;
   }
+  const file = await cropImageFile(source, Number($("#postWidth").value), Number($("#postHeight").value));
   const data = new FormData();
   data.append("image", file);
   data.append("caption", $("#postCaption").value);
@@ -1243,6 +1256,8 @@ function captureSnap() {
 
 function setSocialMedia(file) {
   state.socialMediaFile = file;
+  state.snapSource = file;
+  resetSizeControls("snap");
   stopSnapCamera();
   const url = URL.createObjectURL(file);
   const still = $("#snapStill");
@@ -1261,7 +1276,66 @@ function setSocialMedia(file) {
   $("#snapCamera").classList.add("hidden");
   $("#snapCaptureBar").classList.add("hidden");
   $("#snapReviewBar").classList.remove("hidden");
+  $("#snapSizeSheet").classList.toggle("hidden", !file.type.startsWith("image/"));
 }
+
+function resetSizeControls(kind) {
+  const width = kind === "post" ? $("#postWidth") : $("#snapWidth");
+  const height = kind === "post" ? $("#postHeight") : $("#snapHeight");
+  if (!width || !height) return;
+  width.value = "100";
+  height.value = "100";
+  updateSizePreview(kind);
+}
+
+function updateSizePreview(kind) {
+  const width = Number((kind === "post" ? $("#postWidth") : $("#snapWidth")).value);
+  const height = Number((kind === "post" ? $("#postHeight") : $("#snapHeight")).value);
+  const label = kind === "post" ? $("#postSizeLabel") : $("#snapSizeLabel");
+  if (label) label.textContent = width === 100 && height === 100 ? "الأبعاد كاملة" : `${width}% × ${height}%`;
+  if (kind === "snap") {
+    const x = (100 - width) / 2;
+    const y = (100 - height) / 2;
+    $("#snapStill").style.clipPath = `inset(${y}% ${x}% ${y}% ${x}%)`;
+  }
+  if (kind === "post" && state.postSource) {
+    cropImageFile(state.postSource, width, height).then((file) => {
+      $("#postPreview").src = URL.createObjectURL(file);
+    }).catch(() => {});
+  }
+}
+
+function cropImageFile(file, widthPercent, heightPercent) {
+  if (!file?.type?.startsWith("image/") || (widthPercent >= 99 && heightPercent >= 99)) {
+    return Promise.resolve(file);
+  }
+  return createImageBitmap(file).then((bitmap) => new Promise((resolve) => {
+    const sw = Math.max(1, Math.round(bitmap.width * widthPercent / 100));
+    const sh = Math.max(1, Math.round(bitmap.height * heightPercent / 100));
+    const canvas = document.createElement("canvas");
+    canvas.width = sw;
+    canvas.height = sh;
+    canvas.getContext("2d").drawImage(
+      bitmap,
+      Math.round((bitmap.width - sw) / 2),
+      Math.round((bitmap.height - sh) / 2),
+      sw,
+      sh,
+      0,
+      0,
+      sw,
+      sh,
+    );
+    bitmap.close?.();
+    canvas.toBlob((blob) => {
+      resolve(blob ? new File([blob], `rr-photo-${Date.now()}.jpg`, { type: "image/jpeg" }) : file);
+    }, "image/jpeg", 0.92);
+  }));
+}
+
+["snapWidth", "snapHeight"].forEach((id) => {
+  $("#" + id).addEventListener("input", () => updateSizePreview("snap"));
+});
 
 function chooseSnapSound(sound) {
   $("#streakSound").value = sound ? String(sound.id) : "";
@@ -1360,7 +1434,10 @@ function resetStreakComposer() {
   if ($("#streakSound")) $("#streakSound").value = "";
   if ($("#snapSoundName")) $("#snapSoundName").textContent = "بدون صوت";
   state.socialMediaFile = null;
+  state.snapSource = null;
   state.socialOrigin = "gallery";
+  $("#snapSizeSheet")?.classList.add("hidden");
+  if ($("#snapStill")) $("#snapStill").style.clipPath = "";
 }
 
 $("#sendStreak").addEventListener("click", async () => {
@@ -1373,8 +1450,11 @@ $("#sendStreak").addEventListener("click", async () => {
     toast("اختر مستلمًا أو فعّل الستريك العام");
     return;
   }
+  const media = state.socialMediaFile.type.startsWith("image/")
+    ? await cropImageFile(state.snapSource || state.socialMediaFile, Number($("#snapWidth").value), Number($("#snapHeight").value))
+    : state.socialMediaFile;
   const form = new FormData();
-  form.append("media", state.socialMediaFile);
+  form.append("media", media);
   form.append("recipients", JSON.stringify(recipients));
   form.append("audience", $("#globalStreak").checked ? "global" : "direct");
   form.append("origin", state.socialOrigin);
@@ -1491,20 +1571,146 @@ $("#shortcutSelect").addEventListener("change", () => {
 });
 
 $("#newSoundButton").addEventListener("click", () => $("#soundComposer").classList.toggle("hidden"));
-$("#cancelSound").addEventListener("click", () => $("#soundComposer").classList.add("hidden"));
+$("#cancelSound").addEventListener("click", () => {
+  $("#soundComposer").classList.add("hidden");
+  resetSoundTrim();
+});
+
+function clampSoundTrim() {
+  const start = $("#soundTrimStart");
+  const end = $("#soundTrimEnd");
+  if (Number(start.value) > Number(end.value) - 0.1) {
+    if (document.activeElement === start) end.value = String(Number(start.value) + 0.1);
+    else start.value = String(Math.max(0, Number(end.value) - 0.1));
+  }
+  const from = Number(start.value).toFixed(1);
+  const to = Number(end.value).toFixed(1);
+  $("#soundTrimLabel").textContent = `${from} ث → ${to} ث`;
+}
+
+async function prepareSoundTrim(file) {
+  resetSoundTrim();
+  try {
+    const ctx = new AudioContext();
+    const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+    await ctx.close();
+    state.soundBuffer = buffer;
+    const duration = Math.max(0.2, buffer.duration);
+    [$("#soundTrimStart"), $("#soundTrimEnd")].forEach((input) => {
+      input.max = String(duration);
+      input.step = duration > 30 ? "0.1" : "0.05";
+    });
+    $("#soundTrimStart").value = "0";
+    $("#soundTrimEnd").value = String(duration);
+    $("#soundPreview").src = URL.createObjectURL(file);
+    $("#soundTrim").classList.remove("hidden");
+    clampSoundTrim();
+  } catch {
+    toast("تعذّر قراءة الصوت للقص، سيُحفظ الملف كما هو");
+  }
+}
+
+function resetSoundTrim() {
+  state.soundBuffer = null;
+  const preview = $("#soundPreview");
+  if (preview) {
+    preview.pause();
+    preview.removeAttribute("src");
+    preview.onTimeStop = null;
+  }
+  $("#soundTrim")?.classList.add("hidden");
+}
+
+function audioBufferToWav(buffer) {
+  const channels = buffer.numberOfChannels;
+  const rate = buffer.sampleRate;
+  const samples = buffer.length;
+  const dataSize = samples * channels * 2;
+  const view = new DataView(new ArrayBuffer(44 + dataSize));
+  const write = (offset, text) => { for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i)); };
+  write(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  write(8, "WAVE");
+  write(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  write(36, "data");
+  view.setUint32(40, dataSize, true);
+  let offset = 44;
+  const data = [];
+  for (let channel = 0; channel < channels; channel += 1) data.push(buffer.getChannelData(channel));
+  for (let i = 0; i < samples; i += 1) {
+    for (let channel = 0; channel < channels; channel += 1) {
+      const sample = Math.max(-1, Math.min(1, data[channel][i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([view], { type: "audio/wav" });
+}
+
+async function trimmedSoundFile(file) {
+  const buffer = state.soundBuffer;
+  if (!buffer) return file;
+  const start = Number($("#soundTrimStart").value);
+  const end = Number($("#soundTrimEnd").value);
+  if (start <= 0.05 && end >= buffer.duration - 0.05) return file;
+  const startSample = Math.max(0, Math.floor(start * buffer.sampleRate));
+  const endSample = Math.min(buffer.length, Math.ceil(end * buffer.sampleRate));
+  const length = Math.max(1, endSample - startSample);
+  const ctx = new AudioContext();
+  const sliced = ctx.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    sliced.getChannelData(channel).set(buffer.getChannelData(channel).subarray(startSample, endSample));
+  }
+  await ctx.close();
+  const wav = audioBufferToWav(sliced);
+  return new File([wav], `rr-sound-${Date.now()}.wav`, { type: "audio/wav" });
+}
+$("#soundFile").addEventListener("change", () => {
+  const file = $("#soundFile").files[0];
+  if (!file) return;
+  state.recordedSoundFile = null;
+  prepareSoundTrim(file);
+});
 $("#recordSoundButton").addEventListener("click", () =>
   toggleAudioRecording($("#recordSoundButton"), (file) => {
     state.recordedSoundFile = file;
-    toast("تم تسجيل الصوت، اكتب اسمه ثم احفظه");
+    $("#soundFile").value = "";
+    prepareSoundTrim(file);
+    toast("تم تسجيل الصوت. قصّه إن حبيت، ثم اكتب اسمه واحفظه");
   }),
 );
+$("#soundTrimStart").addEventListener("input", clampSoundTrim);
+$("#soundTrimEnd").addEventListener("input", clampSoundTrim);
+$("#previewSoundTrim").addEventListener("click", () => {
+  const audio = $("#soundPreview");
+  const start = Number($("#soundTrimStart").value);
+  const end = Number($("#soundTrimEnd").value);
+  audio.currentTime = start;
+  audio.play().catch(() => {});
+  audio.onTimeStop = end;
+});
+$("#soundPreview").addEventListener("timeupdate", () => {
+  const audio = $("#soundPreview");
+  if (audio.onTimeStop != null && audio.currentTime >= audio.onTimeStop) {
+    audio.pause();
+    audio.onTimeStop = null;
+  }
+});
 $("#saveSound").addEventListener("click", async () => {
-  const file = $("#soundFile").files[0] || state.recordedSoundFile;
+  const source = $("#soundFile").files[0] || state.recordedSoundFile;
   const name = $("#soundName").value.trim();
-  if (!file || !name) {
+  if (!source || !name) {
     toast("اختر أو سجّل صوتًا واكتب اسمه");
     return;
   }
+  const file = await trimmedSoundFile(source);
   const form = new FormData();
   form.append("audio", file);
   form.append("name", name);
@@ -1517,6 +1723,7 @@ $("#saveSound").addEventListener("click", async () => {
     state.recordedSoundFile = null;
     $("#soundName").value = "";
     $("#soundCreator").value = "";
+    resetSoundTrim();
     loadSounds();
     toast("تم حفظ الصوت");
   } catch (error) {

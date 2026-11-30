@@ -261,6 +261,13 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
   width: 100%; border: 1px solid var(--line-strong); border-radius: 10px; background: #0d1018; color: var(--text); padding: 10px; outline: 0; margin-bottom: 9px;
 }
 .feature-composer select[multiple] { min-height: 115px; }
+.size-controls, .trim-box { margin: 8px 0 12px; }
+.size-controls label, .trim-box label, .snap-size label {
+  display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 8px; margin: 8px 0; font-size: 12px;
+}
+.size-controls small, .trim-box small { display: block; color: var(--muted); margin-bottom: 8px; }
+.trim-box audio { width: 100%; margin-bottom: 8px; }
+.size-controls input[type="range"], .trim-box input[type="range"], .snap-size input[type="range"] { width: 100%; accent-color: var(--accent); }
 .snap-studio { position: fixed; inset: 0; z-index: 35; background: #000; }
 .snap-studio video, .snap-studio img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
 .snap-top, .snap-bar, .snap-sheet { position: absolute; z-index: 2; }
@@ -270,6 +277,12 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 }
 .snap-top strong { background: rgba(0,0,0,.45); border-radius: 999px; padding: 8px 12px; font-size: 12px; }
 .snap-bar { bottom: 28px; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 22px; }
+.snap-size {
+  position: absolute; z-index: 2; left: 16px; right: 16px; bottom: 118px;
+  padding: 12px 14px; border-radius: 16px; background: rgba(13,16,24,.9);
+}
+.snap-size strong { display: block; margin-bottom: 4px; }
+.snap-size small { color: #d7d3cb; font-size: 11px; }
 .shutter { width: 78px; height: 78px; padding: 0; border: 5px solid #fff !important; background: var(--accent) !important; }
 .snap-sheet { left: 0; right: 0; bottom: 0; max-height: 62%; overflow: auto; padding: 16px 16px 24px; border-radius: 22px 22px 0 0; background: rgba(13,16,24,.96); }
 .snap-sheet h3 { margin: 0 0 12px; }

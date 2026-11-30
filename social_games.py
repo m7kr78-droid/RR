@@ -37,7 +37,7 @@ AUDIO_TYPES = {
     "audio/x-wav": ".wav",
     "audio/webm": ".webm",
 }
-SOCIAL_ROLES = {"user", "developer"}
+SOCIAL_ROLES = {"user", "developer", "helper"}
 GAME_TYPES = {"xo", "uno", "seenjeem", "baloot"}
 
 
