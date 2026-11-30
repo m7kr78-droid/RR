@@ -17,3 +17,7 @@ services:
         sync: false
       - key: RR_HELPER_PASSWORD
         sync: false
+      - key: RR_STATE_REPO
+        value: m7kr78-droid/RR-data
+      - key: RR_STATE_TOKEN
+        sync: false

@@ -12,6 +12,8 @@ from flask_socketio import SocketIO, emit, join_room
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
+from state_store import TrackingConnection, restore_state, start_state_sync
+
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -53,9 +55,10 @@ def now() -> str:
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        connection = sqlite3.connect(DATABASE)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        g.db = TrackingConnection(connection)
     return g.db
 
 
@@ -1039,6 +1042,7 @@ def call_decline(data):
     relay_call_event("call:decline", data)
 
 
+restore_state(DATABASE, UPLOAD_FOLDER)
 init_db()
 
 from social_games import register_social_games
@@ -1054,6 +1058,7 @@ register_social_games(
     upload_root=UPLOAD_FOLDER,
     update_streak=update_streak,
 )
+start_state_sync(DATABASE, UPLOAD_FOLDER)
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
