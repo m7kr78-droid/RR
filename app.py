@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import secrets
@@ -36,9 +37,19 @@ DATABASE = Path(os.environ.get("RR_DATABASE", BASE_DIR / "rr.db"))
 UPLOAD_FOLDER = Path(os.environ.get("RR_UPLOAD_FOLDER", BASE_DIR / "uploads"))
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 
+def session_secret():
+    configured = os.environ.get("RR_SECRET_KEY", "").strip()
+    if configured:
+        return configured
+    password = os.environ.get("RR_DEV_PASSWORD", "").strip()
+    if password:
+        return hashlib.sha256(b"rr-session-v1\n" + password.encode("utf-8")).hexdigest()
+    return secrets.token_hex(32)
+
+
 app = Flask(__name__)
 app.config.update(
-    SECRET_KEY=os.environ.get("RR_SECRET_KEY", secrets.token_hex(32)),
+    SECRET_KEY=session_secret(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("RR_SECURE_COOKIES") == "1",
