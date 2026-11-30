@@ -268,15 +268,18 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .size-controls small, .trim-box small { display: block; color: var(--muted); margin-bottom: 8px; }
 .trim-box audio { width: 100%; margin-bottom: 8px; }
 .size-controls input[type="range"], .trim-box input[type="range"], .snap-size input[type="range"] { width: 100%; accent-color: var(--accent); }
-.snap-studio { position: fixed; inset: 0; z-index: 35; background: #000; }
+.snap-studio { position: fixed; inset: 0; z-index: 35; background: #05060a; }
 .snap-studio video, .snap-studio img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
-.snap-top, .snap-bar, .snap-sheet { position: absolute; z-index: 2; }
-.snap-top { top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: center; }
-.snap-top button, .snap-bar button, .snap-sound, .snap-people button {
-  border: 0; border-radius: 999px; background: rgba(0,0,0,.45); color: #fff; padding: 10px 14px; cursor: pointer;
+.snap-top, .snap-bar, .snap-sheet, .snap-fallback { position: absolute; z-index: 3; }
+.snap-top { top: max(14px, env(safe-area-inset-top)); left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: center; }
+.snap-top button, .snap-bar button, .snap-sound, .snap-people button, .snap-fallback button {
+  border: 1px solid rgba(255,255,255,.4); border-radius: 999px; background: rgba(12,14,20,.82); color: #fff; padding: 12px 16px; cursor: pointer; font-weight: 700;
 }
-.snap-top strong { background: rgba(0,0,0,.45); border-radius: 999px; padding: 8px 12px; font-size: 12px; }
-.snap-bar { bottom: 28px; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 22px; }
+.snap-top strong { background: rgba(12,14,20,.82); border-radius: 999px; padding: 8px 12px; font-size: 12px; }
+.snap-bar { bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px)); left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 18px; }
+.snap-fallback { inset: 0; display: grid; place-items: center; align-content: center; gap: 8px; text-align: center; padding: 24px; }
+.snap-fallback strong { font-size: 20px; }
+.snap-fallback p { margin: 0 0 8px; color: #d7d3cb; }
 .snap-size {
   position: absolute; z-index: 2; left: 16px; right: 16px; bottom: 118px;
   padding: 12px 14px; border-radius: 16px; background: rgba(13,16,24,.9);
@@ -316,7 +319,8 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .streak-card > p { margin: 0; padding: 12px; font-size: 12px; }
 .story-rail { max-width: 680px; margin: 8px auto 20px; display: flex; gap: 14px; overflow-x: auto; padding: 8px 16px 12px; }
 .story-bubble { width: 74px; flex: 0 0 auto; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.story-bubble .avatar { width: 62px; height: 62px; margin: 0 auto 6px; border-radius: 50%; border: 2px solid var(--accent); }
+.story-bubble .avatar { width: 62px; height: 62px; margin: 0 auto 6px; border-radius: 50%; border: 2px solid transparent; box-shadow: 0 0 0 2px #0d1018, 0 0 0 4px #ff7a45; }
+.story-bubble.seen .avatar { box-shadow: 0 0 0 2px #0d1018, 0 0 0 4px rgba(255,255,255,.28); }
 .story-bubble small { display: block; max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .story-viewer { position: fixed; inset: 0; z-index: 60; background: #05060a; color: #fff; }
 .story-viewer img, .story-viewer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
@@ -329,10 +333,21 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 #storyWho .avatar { width: 34px; height: 34px; border-radius: 50%; }
 #storyWho strong, #storyWho small { display: block; }
 #storyWho small { color: rgba(255,255,255,.75); font-size: 10px; }
-.story-viewer #storyPrev, .story-viewer #storyNext { position: absolute; top: 80px; bottom: 90px; width: 40%; z-index: 2; background: transparent; border: 0; }
+.story-viewer #storyPrev, .story-viewer #storyNext { position: absolute; top: 80px; bottom: 150px; width: 40%; z-index: 2; background: transparent; border: 0; }
 .story-viewer #storyPrev { left: 0; }
 .story-viewer #storyNext { right: 0; }
-#storyCaption { position: absolute; left: 16px; right: 16px; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 2; text-align: center; }
+.story-foot { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px max(18px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.78)); }
+#storyCaption { position: static; margin: 0; text-align: center; }
+.story-viewers { min-height: 16px; font-size: 12px; text-align: center; color: #fff; }
+#saveStory { border: 0; border-radius: 999px; background: #fff; color: #171923; font-weight: 800; padding: 10px 22px; cursor: pointer; }
+#saveStory.hidden { display: none; }
+.message-bubble .reply-quote { margin: 0 0 6px; padding: 6px 8px; border-right: 3px solid rgba(255,255,255,.7); border-radius: 8px; background: rgba(0,0,0,.18); color: rgba(255,255,255,.86); font-size: 11px; }
+.message-bubble .message-photo, .message-bubble video { display: block; width: min(240px, 70vw); max-height: 320px; object-fit: cover; border-radius: 12px; margin-bottom: 6px; }
+.message-bubble.selected { outline: 2px solid #fff; }
+.reply-bar { display: flex; align-items: center; gap: 8px; margin: 0 16px; padding: 8px 10px; border-radius: 12px 12px 0 0; background: #1c2230; }
+.reply-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.reply-bar button { border: 0; border-radius: 999px; background: var(--accent); color: #fff; padding: 7px 12px; cursor: pointer; font-weight: 700; }
+#cancelReply { background: transparent; color: var(--muted); }
 .snap-film { position: absolute; top: max(18px, env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 3; display: flex; gap: 6px; overflow-x: auto; }
 .snap-film.hidden { display: none; }
 .snap-film img, .snap-film video { width: 42px; height: 58px; object-fit: cover; border-radius: 8px; border: 2px solid transparent; }
@@ -491,3 +506,6 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
   .sound-card { grid-template-columns: 1fr; }
   .sound-card audio { width: 100%; }
 }
+
+.app-shell.overlay-open.feature-open .feature-pane:not(.hidden) { z-index: 80; }
+.app-shell.overlay-open .mobile-nav { visibility: hidden; }

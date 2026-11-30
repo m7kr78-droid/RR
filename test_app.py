@@ -606,6 +606,95 @@ class RRAppTests(unittest.TestCase):
         self.assertFalse(any(item["id"] == created["id"] for item in rooms))
         self.assertEqual(host.get(f"/api/social/rooms/{created['id']}").status_code, 404)
 
+    def test_streak_views_save_expiry_and_reply(self):
+        self.register("راسل ستريك")
+        token = self.csrf()
+        me = self.client.get("/api/me").get_json()["user"]
+        viewer = self.app.test_client()
+        viewer.post("/api/register", json={"username": "شاف الستريك", "password": "password123"})
+        viewer_id = viewer.get("/api/me").get_json()["user"]["id"]
+        viewer_token = viewer.get("/api/me").get_json()["csrf_token"]
+        created = self.client.post(
+            "/api/social/streaks",
+            data={
+                "media": (BytesIO(b"saved-photo"), "keep.jpg", "image/jpeg"),
+                "origin": "camera",
+                "audience": "direct",
+                "recipients": f"[{viewer_id}]",
+                "caption": "صورة خاصة",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(created.status_code, 201, created.get_data(as_text=True))
+        post_id = created.get_json()["id"]
+        stranger = self.app.test_client()
+        stranger.post("/api/register", json={"username": "ما يشوف", "password": "password123"})
+        stranger_token = stranger.get("/api/me").get_json()["csrf_token"]
+        denied = stranger.post(
+            f"/api/social/streaks/{post_id}/view",
+            headers={"X-CSRF-Token": stranger_token},
+        )
+        self.assertEqual(denied.status_code, 404)
+        seen = viewer.post(
+            f"/api/social/streaks/{post_id}/view",
+            headers={"X-CSRF-Token": viewer_token},
+        )
+        self.assertEqual(seen.status_code, 200)
+        mine = self.client.get("/api/social/streaks").get_json()["posts"]
+        posted = next(item for item in mine if item["id"] == post_id)
+        self.assertEqual(posted["viewers"][0]["username"], "شاف الستريك")
+        self.assertFalse(posted["viewers"][0]["saved"])
+        saved = viewer.post(
+            f"/api/social/streaks/{post_id}/save",
+            headers={"X-CSRF-Token": viewer_token},
+        )
+        self.assertEqual(saved.status_code, 200, saved.get_data(as_text=True))
+        self.assertTrue(saved.get_json()["saved"])
+        chat = viewer.get(f"/api/messages/{me['id']}").get_json()["messages"]
+        photo = next(item for item in chat if item.get("image_url"))
+        self.assertEqual(photo["body"], "صورة خاصة")
+        self.assertEqual(photo["sender_id"], me["id"])
+        image = viewer.get(photo["image_url"])
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(image.data, b"saved-photo")
+        again = viewer.post(
+            f"/api/social/streaks/{post_id}/save",
+            headers={"X-CSRF-Token": viewer_token},
+        )
+        self.assertFalse(again.get_json()["saved"])
+        past = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
+        database = sqlite3.connect(os.environ["RR_DATABASE"])
+        database.execute(
+            "UPDATE social_streak_views SET seen_at = ? WHERE viewer_id = ?",
+            (past, viewer_id),
+        )
+        database.commit()
+        database.close()
+        gone = viewer.get("/api/social/streaks").get_json()["posts"]
+        self.assertFalse(any(item["id"] == post_id for item in gone))
+        still = self.client.get("/api/social/streaks").get_json()["posts"]
+        kept = next(item for item in still if item["id"] == post_id)
+        self.assertTrue(kept["viewers"][0]["saved"])
+        first = viewer.post(
+            "/api/messages",
+            json={"recipient_id": me["id"], "body": "وصلت"},
+            headers={"X-CSRF-Token": viewer_token},
+        ).get_json()["message"]
+        reply = self.client.post(
+            "/api/messages",
+            json={"recipient_id": viewer_id, "body": "رديت", "reply_to": first["id"]},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(reply.status_code, 201, reply.get_data(as_text=True))
+        self.assertEqual(reply.get_json()["message"]["reply_body"], "وصلت")
+        bad = self.client.post(
+            "/api/messages",
+            json={"recipient_id": viewer_id, "body": "رد غلط", "reply_to": 999999},
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(bad.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

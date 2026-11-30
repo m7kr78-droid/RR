@@ -174,6 +174,11 @@ def init_db():
         db.execute("UPDATE users SET role = 'developer' WHERE is_admin = 1")
     if "avatar_name" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN avatar_name TEXT")
+    message_columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    if "reply_to" not in message_columns:
+        db.execute("ALTER TABLE messages ADD COLUMN reply_to INTEGER")
+    if "image_name" not in message_columns:
+        db.execute("ALTER TABLE messages ADD COLUMN image_name TEXT")
     existing = db.execute(
         "SELECT id FROM users WHERE username = ? COLLATE NOCASE", ("RR",)
     ).fetchone()
@@ -516,6 +521,40 @@ def users():
     return jsonify(users=result)
 
 
+def decorate_message(db, message):
+    item = dict(message)
+    if item.get("image_name"):
+        item["image_url"] = f"/api/message-images/{item['image_name']}"
+    if item.get("reply_to"):
+        parent = db.execute(
+            "SELECT body, image_name FROM messages WHERE id = ?",
+            (item["reply_to"],),
+        ).fetchone()
+        if parent is not None:
+            item["reply_body"] = parent["body"] or "صورة"
+    return item
+
+
+@app.get("/api/message-images/<filename>")
+@require_auth
+def message_image(filename):
+    safe = secure_filename(filename)
+    if not safe or safe != filename:
+        return jsonify(error="الصورة غير موجودة"), 404
+    user_id = current_user()["id"]
+    row = get_db().execute(
+        """SELECT 1 FROM messages
+           WHERE image_name = ? AND (sender_id = ? OR recipient_id = ?)""",
+        (safe, user_id, user_id),
+    ).fetchone()
+    if row is None:
+        return jsonify(error="الصورة غير موجودة"), 404
+    folder = UPLOAD_FOLDER / "chat"
+    if not (folder / safe).is_file():
+        return jsonify(error="الصورة غير موجودة"), 404
+    return send_from_directory(folder, safe, max_age=3600)
+
+
 @app.get("/api/messages/<int:other_id>")
 @require_auth
 def messages(other_id):
@@ -543,7 +582,7 @@ def messages(other_id):
         (other_id, user["id"]),
     )
     db.commit()
-    return jsonify(messages=[dict(row) for row in rows])
+    return jsonify(messages=[decorate_message(db, row) for row in rows])
 
 
 def block_exists(db, first_id, second_id):
@@ -596,6 +635,11 @@ def send_message():
         return jsonify(error="اختر مستلم الرسالة"), 400
     if not body or len(body) > 2000:
         return jsonify(error="الرسالة يجب أن تكون بين 1 و2000 حرف"), 400
+    reply_to = data.get("reply_to")
+    if reply_to in (None, ""):
+        reply_to = None
+    elif not isinstance(reply_to, int):
+        return jsonify(error="الرد غير صالح"), 400
     if sender["is_chat_muted"]:
         return jsonify(error="تم كتم حسابك من إرسال الرسائل"), 403
 
@@ -618,17 +662,23 @@ def send_message():
             return jsonify(
                 error=f"تحتاج موافقة المطوّر RR لمراسلة {recipient['username']}"
             ), 403
+    if reply_to is not None:
+        parent = db.execute("SELECT * FROM messages WHERE id = ?", (reply_to,)).fetchone()
+        pair = {sender["id"], recipient_id}
+        if parent is None or {parent["sender_id"], parent["recipient_id"]} != pair:
+            return jsonify(error="الرد غير صالح"), 400
 
     cursor = db.execute(
         """INSERT INTO messages
-           (sender_id, recipient_id, body, is_developer, created_at)
-           VALUES (?, ?, ?, ?, ?)""",
+           (sender_id, recipient_id, body, is_developer, created_at, reply_to)
+           VALUES (?, ?, ?, ?, ?, ?)""",
         (
             sender["id"],
             recipient_id,
             body,
             int(sender["role"] in {"developer", "helper"}),
             now(),
+            reply_to,
         ),
     )
     streak_count = update_streak(db, sender["id"], recipient_id)
@@ -638,7 +688,7 @@ def send_message():
            JOIN users u ON u.id = m.sender_id WHERE m.id = ?""",
         (cursor.lastrowid,),
     ).fetchone()
-    payload = dict(message)
+    payload = decorate_message(db, message)
     payload["streak_count"] = streak_count
     socketio.emit("message:new", payload, to=f"user_{recipient_id}")
     socketio.emit("message:sent", payload, to=f"user_{sender['id']}")

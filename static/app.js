@@ -296,6 +296,7 @@ async function openChat(user) {
   $("#appView").classList.add("chat-open");
   $("#messages").replaceChildren();
   state.messages.clear();
+  clearReply();
   try {
     const data = await api(`/api/messages/${user.id}`);
     data.messages.forEach(addMessage);
@@ -339,6 +340,25 @@ function addMessage(message) {
       : "✦ رسالة من المطوّر RR";
     bubble.append(label);
   }
+  if (message.reply_body) {
+    const quote = document.createElement("blockquote");
+    quote.className = "reply-quote";
+    quote.textContent = message.reply_body;
+    bubble.append(quote);
+  }
+  if (message.image_url) {
+    const video = /\.(mp4|webm)(\?|$)/i.test(message.image_url);
+    const media = document.createElement(video ? "video" : "img");
+    media.className = "message-photo";
+    media.src = message.image_url;
+    if (video) {
+      media.controls = true;
+      media.playsInline = true;
+    } else {
+      media.alt = "صورة محفوظة";
+    }
+    bubble.append(media);
+  }
   const text = document.createElement("p");
   text.textContent = message.body;
   const time = document.createElement("time");
@@ -348,8 +368,26 @@ function addMessage(message) {
     minute: "2-digit",
   });
   bubble.append(text, time);
+  bubble.addEventListener("click", () => selectMessage(message, bubble));
   row.append(bubble);
   $("#messages").append(row);
+}
+
+function clearReply() {
+  state.replyTo = null;
+  state.pendingMessage = null;
+  $("#replyBar")?.classList.add("hidden");
+  document.querySelectorAll(".message-bubble.selected").forEach((node) => node.classList.remove("selected"));
+}
+
+function selectMessage(message, bubble) {
+  document.querySelectorAll(".message-bubble.selected").forEach((node) => node.classList.remove("selected"));
+  bubble.classList.add("selected");
+  state.pendingMessage = message;
+  state.replyTo = null;
+  $("#replyPreview").textContent = message.body || "صورة";
+  $("#confirmReply").classList.remove("hidden");
+  $("#replyBar").classList.remove("hidden");
 }
 
 function scrollMessages() {
@@ -366,9 +404,14 @@ $("#messageForm").addEventListener("submit", async (event) => {
   try {
     const data = await api("/api/messages", {
       method: "POST",
-      body: { recipient_id: state.activeUser.id, body },
+      body: {
+        recipient_id: state.activeUser.id,
+        body,
+        reply_to: state.replyTo?.id || null,
+      },
     });
     addMessage(data.message);
+    clearReply();
     if (Number.isInteger(data.message.streak_count)) {
       state.activeUser.streak_count = data.message.streak_count;
       updateChatHeader();
@@ -417,6 +460,16 @@ function connectSocket() {
   }
   if (state.socket) state.socket.disconnect();
   state.socket = io({ transports: ["websocket", "polling"] });
+  state.socket.on("streak-viewed", (payload) => {
+    const item = (state.storyItems || []).find((entry) => entry.story_key === payload.story_key);
+    if (!item || item.sender_id !== state.me?.id) return;
+    item.viewers = item.viewers || [];
+    const existing = item.viewers.find((person) => person.username === payload.username);
+    if (existing) existing.saved = existing.saved || payload.saved;
+    else item.viewers.push({ username: payload.username, saved: !!payload.saved });
+    const open = state.storyItems[state.storyCursor];
+    if (open?.story_key === payload.story_key) paintStoryMeta(open);
+  });
   state.socket.on("message:new", (message) => {
     const fromActive = state.activeUser?.id === message.sender_id;
     if (fromActive) {
@@ -1242,6 +1295,15 @@ $("#pickMediaButton").addEventListener("click", () => {
   $("#streakMediaInput").accept = "image/*,video/*";
   $("#streakMediaInput").click();
 });
+$("#fallbackPick").addEventListener("click", () => $("#pickMediaButton").click());
+$("#confirmReply").addEventListener("click", () => {
+  if (!state.pendingMessage) return;
+  state.replyTo = state.pendingMessage;
+  $("#replyPreview").textContent = `ترد على: ${state.pendingMessage.body || "صورة"}`;
+  $("#confirmReply").classList.add("hidden");
+  $("#messageInput").focus();
+});
+$("#cancelReply").addEventListener("click", clearReply);
 $("#addSnapPhoto").addEventListener("click", async () => {
   $("#snapSoundSheet").classList.add("hidden");
   $("#snapSendSheet").classList.add("hidden");
@@ -1259,10 +1321,19 @@ $("#streakMediaInput").addEventListener("change", () => {
   $("#streakMediaInput").value = "";
 });
 
+function syncOverlay() {
+  const camera = !$("#streakComposer")?.classList.contains("hidden");
+  const story = !$("#storyViewer")?.classList.contains("hidden");
+  document.querySelector(".app-shell")?.classList.toggle("overlay-open", camera || story);
+}
+
 async function openSnap() {
   $("#streakComposer").classList.remove("hidden");
+  syncOverlay();
   $("#snapSoundSheet").classList.add("hidden");
   $("#snapSendSheet").classList.add("hidden");
+  $("#snapCamera").classList.add("hidden");
+  $("#snapFallback").classList.add("hidden");
   chooseSnapSound(null);
   state.socialMediaFile = null;
   state.snapSlides = [];
@@ -1271,8 +1342,11 @@ async function openSnap() {
   loadSounds();
   try {
     await startSnapCamera();
+    $("#snapFallback").classList.add("hidden");
   } catch {
-    toast("اسمح باستخدام الكاميرا، أو اختر الصورة من الصور");
+    $("#snapCamera").classList.add("hidden");
+    $("#snapFallback").classList.remove("hidden");
+    toast("الكاميرا مو متاحة. اضغط من الصور");
   }
 }
 
@@ -1517,6 +1591,8 @@ function resetStreakComposer() {
   stopSnapAudio();
   $("#snapPlayback")?.pause();
   $("#streakComposer")?.classList.add("hidden");
+  $("#snapFallback")?.classList.add("hidden");
+  syncOverlay();
   if ($("#streakMediaInput")) $("#streakMediaInput").value = "";
   if ($("#streakCaption")) $("#streakCaption").value = "";
   if ($("#globalStreak")) setAudience("direct");
@@ -1595,7 +1671,7 @@ function renderStreakFeed(items) {
   items.forEach((item, index) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "story-bubble";
+    button.className = `story-bubble${item.seen ? " seen" : ""}`;
     const avatar = document.createElement("div");
     avatar.className = "avatar";
     setAvatar(avatar, {
@@ -1622,7 +1698,13 @@ function openStory(index) {
   state.storyCursor = index;
   state.storySlide = 0;
   $("#storyViewer").classList.remove("hidden");
+  syncOverlay();
   showStorySlide();
+  const item = state.storyItems[index];
+  if (item && item.sender_id !== state.me?.id && !item.seen) {
+    item.seen = true;
+    api(`/api/social/streaks/${item.id}/view`, { method: "POST", body: {} }).catch(() => {});
+  }
 }
 
 function closeStory() {
@@ -1633,6 +1715,24 @@ function closeStory() {
   video.pause();
   video.classList.add("hidden");
   $("#storyViewer").classList.add("hidden");
+  syncOverlay();
+  loadStreakFeed();
+}
+
+function paintStoryMeta(current) {
+  const owner = current.sender_id === state.me?.id;
+  const save = $("#saveStory");
+  save.classList.toggle("hidden", owner);
+  save.textContent = current.saved ? "محفوظ" : "حفظ";
+  const box = $("#storyViewers");
+  if (!owner) {
+    box.textContent = "";
+    return;
+  }
+  const names = (current.viewers || []).map((person) => (
+    person.saved ? `${person.username} · حفظ` : person.username
+  ));
+  box.textContent = names.length ? `شاهده: ${names.join("  •  ")}` : "ما شافه أحد للحين";
 }
 
 function showStorySlide() {
@@ -1683,6 +1783,7 @@ function showStorySlide() {
   who.append(avatar, label);
   const mine = current.sender_id === state.me?.id || state.me?.role === "developer";
   $("#deleteStory").classList.toggle("hidden", !mine);
+  paintStoryMeta(current);
   const image = $("#storyImage");
   const video = $("#storyVideo");
   const kind = slide.media_type || "";
@@ -1713,6 +1814,19 @@ function showStorySlide() {
 $("#closeStory").addEventListener("click", closeStory);
 $("#storyNext").addEventListener("click", () => { state.storySlide += 1; showStorySlide(); });
 $("#storyPrev").addEventListener("click", () => { state.storySlide -= 1; showStorySlide(); });
+$("#saveStory").addEventListener("click", async () => {
+  const item = state.storyItems[state.storyCursor];
+  if (!item || item.sender_id === state.me?.id) return;
+  const slide = storySlides(item)[state.storySlide] || item;
+  try {
+    const data = await api(`/api/social/streaks/${slide.id || item.id}/save`, { method: "POST", body: {} });
+    item.saved = true;
+    $("#saveStory").textContent = "محفوظ";
+    toast(data.saved ? "انحفظت الصورة بالمحادثة" : "الصورة محفوظة من قبل");
+  } catch (error) {
+    toast(error.message);
+  }
+});
 $("#deleteStory").addEventListener("click", async () => {
   const item = state.storyItems[state.storyCursor];
   if (!item) return;

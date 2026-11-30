@@ -8,6 +8,7 @@ changed only by authenticated server-side actions.
 import json
 import mimetypes
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -452,8 +453,10 @@ def register_social_games(
     upload_root = Path(upload_root)
     media_root = upload_root / "social"
     sound_root = upload_root / "sounds"
+    chat_root = upload_root / "chat"
     media_root.mkdir(parents=True, exist_ok=True)
     sound_root.mkdir(parents=True, exist_ok=True)
+    chat_root.mkdir(parents=True, exist_ok=True)
     Path(database_path).parent.mkdir(parents=True, exist_ok=True)
 
     schema = """
@@ -476,6 +479,19 @@ def register_social_games(
     );
     CREATE INDEX IF NOT EXISTS idx_social_streak_sender ON social_streak_posts(sender_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_social_streak_recipient ON social_streak_recipients(recipient_id, post_id DESC);
+    CREATE TABLE IF NOT EXISTS social_streak_views (
+        story_key TEXT NOT NULL,
+        viewer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        seen_at TEXT NOT NULL,
+        saved_at TEXT,
+        PRIMARY KEY (story_key, viewer_id)
+    );
+    CREATE TABLE IF NOT EXISTS social_streak_saves (
+        viewer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        post_id INTEGER NOT NULL,
+        message_id INTEGER NOT NULL,
+        PRIMARY KEY (viewer_id, post_id)
+    );
 
     CREATE TABLE IF NOT EXISTS social_sounds (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -850,6 +866,63 @@ def register_social_games(
             return None, error("هذه العملية متاحة لمضيف الغرفة فقط", 403)
         return room, None
 
+    def story_key_for(row):
+        return row["group_id"] or f"single-{row['id']}"
+
+    def stamp_age(value):
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - stamp
+
+    def streak_allowed(row, uid):
+        if row["sender_id"] == uid or row["audience"] == "global":
+            return True
+        match = get_db().execute(
+            "SELECT 1 FROM social_streak_recipients WHERE post_id = ? AND recipient_id = ?",
+            (row["id"], uid),
+        ).fetchone()
+        return match is not None
+
+    def attach_views(posts, uid):
+        if not posts:
+            return []
+        keys = [item["story_key"] for item in posts]
+        placeholders = ",".join("?" * len(keys))
+        view_rows = get_db().execute(
+            f"""SELECT v.story_key, v.viewer_id, v.seen_at, v.saved_at, u.username
+                FROM social_streak_views v JOIN users u ON u.id = v.viewer_id
+                WHERE v.story_key IN ({placeholders})
+                ORDER BY v.seen_at""",
+            keys,
+        ).fetchall()
+        grouped = {}
+        for view in view_rows:
+            grouped.setdefault(view["story_key"], []).append(view)
+        visible = []
+        for item in posts:
+            views = grouped.get(item["story_key"], [])
+            if item["sender_id"] == uid:
+                item["viewers"] = [
+                    {
+                        "username": view["username"],
+                        "seen_at": view["seen_at"],
+                        "saved": bool(view["saved_at"]),
+                    }
+                    for view in views
+                ]
+                visible.append(item)
+                continue
+            mine = next((view for view in views if view["viewer_id"] == uid), None)
+            if mine is None:
+                visible.append(item)
+                continue
+            item["seen"] = True
+            item["saved"] = bool(mine["saved_at"])
+            if stamp_age(mine["seen_at"]) < timedelta(hours=1):
+                visible.append(item)
+        return visible
+
     @app.get("/api/social/streaks")
     @require_auth
     def social_streak_feed():
@@ -864,7 +937,115 @@ def register_social_games(
                ORDER BY p.id DESC LIMIT 100""",
             (uid, uid),
         ).fetchall()
-        return jsonify(posts=group_story_rows(rows))
+        posts = group_story_rows(rows)
+        for item in posts:
+            item["story_key"] = item.get("group_id") or f"single-{item['id']}"
+        return jsonify(posts=attach_views(posts, uid))
+
+    @app.post("/api/social/streaks/<int:post_id>/view")
+    @require_auth
+    def social_streak_view(post_id):
+        row = get_db().execute(
+            "SELECT * FROM social_streak_posts WHERE id = ?", (post_id,)
+        ).fetchone()
+        uid = user_id()
+        if row is None or not streak_allowed(row, uid):
+            return error("الستريك غير موجود", 404)
+        if row["sender_id"] == uid:
+            return jsonify(ok=True)
+        key = story_key_for(row)
+        get_db().execute(
+            """INSERT INTO social_streak_views (story_key, viewer_id, seen_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(story_key, viewer_id) DO NOTHING""",
+            (key, uid, now()),
+        )
+        get_db().commit()
+        viewer = current_user()
+        socketio.emit(
+            "streak-viewed",
+            {"story_key": key, "username": viewer["username"], "saved": False},
+            to=f"user_{row['sender_id']}",
+        )
+        return jsonify(ok=True)
+
+    @app.post("/api/social/streaks/<int:post_id>/save")
+    @require_auth
+    def social_streak_save(post_id):
+        db = get_db()
+        row = db.execute(
+            "SELECT * FROM social_streak_posts WHERE id = ?", (post_id,)
+        ).fetchone()
+        uid = user_id()
+        if row is None or not streak_allowed(row, uid) or row["sender_id"] == uid:
+            return error("ما تقدر تحفظ هذا الستريك", 404)
+        key = story_key_for(row)
+        db.execute(
+            """INSERT INTO social_streak_views (story_key, viewer_id, seen_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(story_key, viewer_id) DO NOTHING""",
+            (key, uid, now()),
+        )
+        existing = db.execute(
+            "SELECT message_id FROM social_streak_saves WHERE viewer_id = ? AND post_id = ?",
+            (uid, post_id),
+        ).fetchone()
+        if existing is not None:
+            db.execute(
+                """UPDATE social_streak_views SET saved_at = COALESCE(saved_at, ?)
+                   WHERE story_key = ? AND viewer_id = ?""",
+                (now(), key, uid),
+            )
+            db.commit()
+            return jsonify(saved=False, message_id=existing["message_id"])
+        source = media_root / row["media_name"]
+        if not source.is_file():
+            return error("الصورة ما عادت موجودة", 404)
+        stored = f"{uuid.uuid4().hex}{source.suffix.lower()}"
+        shutil.copyfile(source, chat_root / stored)
+        sender = db.execute("SELECT role FROM users WHERE id = ?", (row["sender_id"],)).fetchone()
+        body = (row["caption"] or "").strip() or "ستريك محفوظ"
+        cursor = db.execute(
+            """INSERT INTO messages
+               (sender_id, recipient_id, body, is_developer, created_at, image_name)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                row["sender_id"],
+                uid,
+                body,
+                int(sender and sender["role"] in {"developer", "helper"}),
+                now(),
+                stored,
+            ),
+        )
+        message_id = cursor.lastrowid
+        db.execute(
+            "INSERT INTO social_streak_saves (viewer_id, post_id, message_id) VALUES (?, ?, ?)",
+            (uid, post_id, message_id),
+        )
+        db.execute(
+            """UPDATE social_streak_views SET saved_at = ?
+               WHERE story_key = ? AND viewer_id = ?""",
+            (now(), key, uid),
+        )
+        db.commit()
+        message = db.execute(
+            """SELECT m.*, u.username sender_name, u.role sender_role
+               FROM messages m JOIN users u ON u.id = m.sender_id
+               WHERE m.id = ?""",
+            (message_id,),
+        ).fetchone()
+        payload = dict(message)
+        payload["image_url"] = f"/api/message-images/{stored}"
+        socketio.emit("message:new", payload, to=f"user_{uid}")
+        socketio.emit("message:sent", payload, to=f"user_{row['sender_id']}")
+        viewer = current_user()
+        socketio.emit(
+            "streak-viewed",
+            {"story_key": key, "username": viewer["username"], "saved": True},
+            to=f"user_{row['sender_id']}",
+        )
+        return jsonify(saved=True, message_id=message_id)
 
     @app.post("/api/social/streaks")
     @require_auth

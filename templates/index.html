@@ -174,6 +174,11 @@
         <div id="typingIndicator" class="typing-indicator hidden">
           <span></span><span></span><span></span><small>يكتب الآن</small>
         </div>
+        <div id="replyBar" class="reply-bar hidden">
+          <button id="confirmReply" type="button">رد</button>
+          <span id="replyPreview"></span>
+          <button id="cancelReply" type="button">إلغاء</button>
+        </div>
         <form id="messageForm" class="composer">
           <textarea id="messageInput" rows="1" maxlength="2000" placeholder="اكتب رسالتك..." aria-label="نص الرسالة"></textarea>
           <button id="sendButton" type="submit" aria-label="إرسال الرسالة">
@@ -222,9 +227,14 @@
         <button id="newStreakButton" class="primary-small" type="button">إرسال ستريك</button>
       </header>
       <section id="streakComposer" class="snap-studio hidden">
-        <video id="snapCamera" autoplay playsinline muted></video>
+        <video id="snapCamera" class="hidden" autoplay playsinline muted></video>
         <img id="snapStill" alt="" class="hidden">
         <video id="snapPlayback" playsinline loop class="hidden"></video>
+        <div id="snapFallback" class="snap-fallback hidden">
+          <strong>الكاميرا ما فتحت</strong>
+          <p>اختر الصورة من الصور وأرسلها</p>
+          <button id="fallbackPick" type="button">اختيار من الصور</button>
+        </div>
         <div class="snap-top">
           <button id="cancelStreak" type="button">إغلاق</button>
           <strong id="snapSoundName">بدون صوت</strong>
@@ -284,7 +294,11 @@
         <video id="storyVideo" playsinline class="hidden"></video>
         <button id="storyPrev" type="button" aria-label="السابق"></button>
         <button id="storyNext" type="button" aria-label="التالي"></button>
-        <p id="storyCaption"></p>
+        <footer class="story-foot">
+          <p id="storyCaption"></p>
+          <div id="storyViewers" class="story-viewers"></div>
+          <button id="saveStory" type="button">حفظ</button>
+        </footer>
       </section>
     </main>
 
