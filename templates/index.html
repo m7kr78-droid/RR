@@ -116,10 +116,8 @@
       </div>
       <section id="avatarSizeSheet" class="avatar-size hidden">
         <strong>أبعاد صورة الحساب</strong>
-        <img id="avatarPreview" alt="">
-        <label>العرض <input id="avatarWidth" type="range" min="30" max="100" value="100"></label>
-        <label>الارتفاع <input id="avatarHeight" type="range" min="30" max="100" value="100"></label>
-        <small id="avatarSizeLabel">الأبعاد كاملة</small>
+        <div id="avatarCrop" class="crop-stage"><img id="avatarPreview" alt=""></div>
+        <small>كمبيوتر: عجلة الماوس تكبّر. جوال: إصبعين. اسحب الصورة لضبطها.</small>
         <div class="composer-actions">
           <button id="cancelAvatar" class="secondary-button" type="button">إلغاء</button>
           <button id="saveAvatar" class="primary-small" type="button">حفظ الصورة</button>
@@ -198,12 +196,8 @@
         <label class="image-picker" for="postImage">
           <span>＋</span><strong>اختر صورة أو افتح الكاميرا</strong>
         </label>
-        <div id="postPreviewWrap" class="post-preview-wrap hidden"><img id="postPreview" alt="معاينة الصورة"></div>
-        <div id="postSizeControls" class="size-controls hidden">
-          <label>العرض <input id="postWidth" type="range" min="30" max="100" value="100"></label>
-          <label>الارتفاع <input id="postHeight" type="range" min="30" max="100" value="100"></label>
-          <small id="postSizeLabel">الأبعاد كاملة</small>
-        </div>
+        <div id="postPreviewWrap" class="post-preview-wrap crop-stage hidden"><img id="postPreview" alt="معاينة الصورة"></div>
+        <small id="postSizeControls" class="hidden">كمبيوتر: عجلة الماوس تكبّر. جوال: إصبعين. اسحب الصورة لضبط الجزء.</small>
         <div class="filter-row">
           <button type="button" data-filter="none" class="active">عادي</button>
           <button type="button" data-filter="warm">دافئ</button>
@@ -246,17 +240,17 @@
           <button id="captureNowButton" class="shutter" type="button" aria-label="تصوير"></button>
           <button id="flipCameraButton" type="button">قلب</button>
         </div>
+        <button id="soundSticker" class="sound-sticker hidden" type="button">♫</button>
         <div id="snapReviewBar" class="snap-bar hidden">
           <button id="retakeSnap" type="button">إعادة</button>
           <button id="addSnapPhoto" type="button">صورة ثانية</button>
+          <button id="showSoundSticker" type="button">إظهار</button>
           <button id="openSoundSheet" type="button">صوت</button>
           <button id="openSendSheet" type="button">إرسال</button>
         </div>
         <section id="snapSizeSheet" class="snap-size hidden">
           <strong>أبعاد الصورة</strong>
-          <label>العرض <input id="snapWidth" type="range" min="30" max="100" value="100"></label>
-          <label>الارتفاع <input id="snapHeight" type="range" min="30" max="100" value="100"></label>
-          <small id="snapSizeLabel">الأبعاد كاملة</small>
+          <small id="snapSizeLabel">عجلة الماوس تكبّر على الكمبيوتر، وإصبعين على الجوال. اسحب الصورة للمكان.</small>
         </section>
         <section id="snapSoundSheet" class="snap-sheet hidden">
           <h3>تبي تضيف صوت؟</h3>
@@ -287,13 +281,14 @@
         <div id="storyProgress" class="story-progress"></div>
         <header>
           <div id="storyWho"></div>
+          <button id="storyPrev" type="button">السابق</button>
           <button id="deleteStory" class="hidden" type="button">حذف</button>
           <button id="closeStory" type="button">إغلاق</button>
         </header>
         <img id="storyImage" alt="">
         <video id="storyVideo" playsinline class="hidden"></video>
-        <button id="storyPrev" type="button" aria-label="السابق"></button>
         <button id="storyNext" type="button" aria-label="التالي"></button>
+        <div id="storySound" class="sound-sticker hidden"></div>
         <footer class="story-foot">
           <p id="storyCaption"></p>
           <div id="storyViewers" class="story-viewers"></div>

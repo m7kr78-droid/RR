@@ -499,9 +499,10 @@ def users():
            WHERE msg.sender_id = u.id AND msg.recipient_id = ? AND msg.is_read = 0) unread
         FROM users u
         WHERE u.id != ? AND u.is_banned = 0
+          AND (? = 'developer' OR u.role != 'helper')
         ORDER BY u.is_admin DESC, u.username COLLATE NOCASE
         """,
-        (me_id, me_id, me_id, me_id),
+        (me_id, me_id, me_id, me_id, current_user()["role"]),
     ).fetchall()
     result = []
     for row in rows:

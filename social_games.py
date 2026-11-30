@@ -65,6 +65,26 @@ SEEN_ICONS = {
     "كرة": "football",
     "لغات": "languages",
 }
+SEEN_TOPICS = {
+    "عامة": ("معلومات", "حول العالم"),
+    "سيارات": ("على الطريق", "الشركات"),
+    "تاريخ": ("إسلامي", "عالمي"),
+    "جغرافيا": ("مدن", "عالم"),
+    "علوم": ("حياة", "فيزياء"),
+    "رياضة": ("ملعب", "بطولات"),
+    "تقنية": ("أجهزة", "شبكات"),
+    "حيوانات": ("أليفة", "برية"),
+    "طبخ": ("مطبخ", "أكلات"),
+    "فضاء": ("كواكب", "رحلات"),
+    "أفلام": ("رسوم", "سينما"),
+    "ألغاز": ("حساب", "فوازير"),
+    "إسلام": ("عبادات", "قرآن"),
+    "السعودية": ("مدن", "دولة"),
+    "أدب": ("شعر", "كتب"),
+    "طبيعة": ("أرض", "سماء"),
+    "كرة": ("أساسيات", "بطولات"),
+    "لغات": ("عربية", "عالمية"),
+}
 SEEN_QUESTIONS = {
     "عامة": [
         (100, "كم يوماً في الأسبوع؟", "سبعة"),
@@ -374,6 +394,25 @@ for _name, _items in _EXTRA_SEEN.items():
     SEEN_QUESTIONS.setdefault(_name, []).extend(_items)
 
 
+def topic_key(category, topic):
+    return f"{category} / {topic}"
+
+
+def seen_topic_bank():
+    bank = {}
+    for category, items in SEEN_QUESTIONS.items():
+        topics = SEEN_TOPICS[category]
+        grouped = {topic: [] for topic in topics}
+        by_points = {}
+        for points, question, answer in items:
+            by_points.setdefault(points, []).append((question, answer))
+        for points in SEEN_POINTS:
+            for index, pair in enumerate(by_points.get(points, [])):
+                grouped[topics[index % len(topics)]].append((points, pair[0], pair[1]))
+        bank[category] = grouped
+    return bank
+
+
 def seen_catalog():
     return [
         {
@@ -383,6 +422,10 @@ def seen_catalog():
                 {"points": points, "slot": slot}
                 for points in SEEN_POINTS
                 for slot in (0, 1)
+            ],
+            "topics": [
+                {"name": topic, "key": topic_key(category, topic)}
+                for topic in SEEN_TOPICS[category]
             ],
         }
         for category in SEEN_QUESTIONS
@@ -572,18 +615,26 @@ def register_social_games(
             init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_id INTEGER")
         if "group_id" not in streak_columns:
             init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN group_id TEXT")
+        if "sound_x" not in streak_columns:
+            init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_x REAL")
+        if "sound_y" not in streak_columns:
+            init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_y REAL")
         room_columns = {
             row[1] for row in init_connection.execute("PRAGMA table_info(social_game_rooms)")
         }
         if "closes_at" not in room_columns:
             init_connection.execute("ALTER TABLE social_game_rooms ADD COLUMN closes_at TEXT")
         init_connection.execute("DELETE FROM social_seen_questions")
-        for category, questions in SEEN_QUESTIONS.items():
-            init_connection.executemany(
-                """INSERT INTO social_seen_questions
-                   (category, points, question, answer) VALUES (?, ?, ?, ?)""",
-                [(category, points, question, answer) for points, question, answer in questions],
-            )
+        for category, topics in seen_topic_bank().items():
+            for topic, questions in topics.items():
+                init_connection.executemany(
+                    """INSERT INTO social_seen_questions
+                       (category, points, question, answer) VALUES (?, ?, ?, ?)""",
+                    [
+                        (topic_key(category, topic), points, question, answer)
+                        for points, question, answer in questions
+                    ],
+                )
         init_connection.commit()
     finally:
         init_connection.close()
@@ -618,8 +669,10 @@ def register_social_games(
             return []
         placeholders = ",".join("?" for _ in ids)
         rows = get_db().execute(
-            f"SELECT id FROM users WHERE id IN ({placeholders}) AND is_banned = 0", ids
+            f"SELECT id, role FROM users WHERE id IN ({placeholders}) AND is_banned = 0", ids
         ).fetchall()
+        if current_user()["role"] != "developer":
+            rows = [row for row in rows if row["role"] != "helper"]
         return ids if len(rows) == len(ids) else None
 
     def save_upload(storage, allowed, folder):
@@ -876,6 +929,12 @@ def register_social_games(
         return datetime.now(timezone.utc) - stamp
 
     def streak_allowed(row, uid):
+        sender = get_db().execute(
+            "SELECT role FROM users WHERE id = ?", (row["sender_id"],)
+        ).fetchone()
+        viewer = current_user()
+        if sender and sender["role"] == "helper" and viewer["role"] != "developer" and row["sender_id"] != uid:
+            return False
         if row["sender_id"] == uid or row["audience"] == "global":
             return True
         match = get_db().execute(
@@ -917,8 +976,10 @@ def register_social_games(
             if mine is None:
                 visible.append(item)
                 continue
+            if mine["saved_at"]:
+                continue
             item["seen"] = True
-            item["saved"] = bool(mine["saved_at"])
+            item["saved"] = False
             if stamp_age(mine["seen_at"]) < timedelta(hours=1):
                 visible.append(item)
         return visible
@@ -940,6 +1001,12 @@ def register_social_games(
         posts = group_story_rows(rows)
         for item in posts:
             item["story_key"] = item.get("group_id") or f"single-{item['id']}"
+        viewer = current_user()
+        if viewer["role"] != "developer":
+            posts = [
+                item for item in posts
+                if item.get("sender_role") != "helper" or item["sender_id"] == uid
+            ]
         return jsonify(posts=attach_views(posts, uid))
 
     @app.post("/api/social/streaks/<int:post_id>/view")
@@ -986,49 +1053,58 @@ def register_social_games(
                ON CONFLICT(story_key, viewer_id) DO NOTHING""",
             (key, uid, now()),
         )
-        existing = db.execute(
-            "SELECT message_id FROM social_streak_saves WHERE viewer_id = ? AND post_id = ?",
-            (uid, post_id),
-        ).fetchone()
-        if existing is not None:
-            db.execute(
-                """UPDATE social_streak_views SET saved_at = COALESCE(saved_at, ?)
-                   WHERE story_key = ? AND viewer_id = ?""",
-                (now(), key, uid),
-            )
-            db.commit()
-            return jsonify(saved=False, message_id=existing["message_id"])
-        source = media_root / row["media_name"]
-        if not source.is_file():
-            return error("الصورة ما عادت موجودة", 404)
-        stored = f"{uuid.uuid4().hex}{source.suffix.lower()}"
-        shutil.copyfile(source, chat_root / stored)
+        if row["group_id"]:
+            slides = db.execute(
+                "SELECT * FROM social_streak_posts WHERE group_id = ? ORDER BY id",
+                (row["group_id"],),
+            ).fetchall()
+        else:
+            slides = [row]
         sender = db.execute("SELECT role FROM users WHERE id = ?", (row["sender_id"],)).fetchone()
-        body = (row["caption"] or "").strip() or "ستريك محفوظ"
-        cursor = db.execute(
-            """INSERT INTO messages
-               (sender_id, recipient_id, body, is_developer, created_at, image_name)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                row["sender_id"],
-                uid,
-                body,
-                int(sender and sender["role"] in {"developer", "helper"}),
-                now(),
-                stored,
-            ),
-        )
-        message_id = cursor.lastrowid
-        db.execute(
-            "INSERT INTO social_streak_saves (viewer_id, post_id, message_id) VALUES (?, ?, ?)",
-            (uid, post_id, message_id),
-        )
+        message_id = None
+        stored = None
+        created = False
+        for slide in slides:
+            existing = db.execute(
+                "SELECT message_id FROM social_streak_saves WHERE viewer_id = ? AND post_id = ?",
+                (uid, slide["id"]),
+            ).fetchone()
+            if existing is not None:
+                message_id = existing["message_id"]
+                continue
+            source = media_root / slide["media_name"]
+            if not source.is_file():
+                return error("الصورة ما عادت موجودة", 404)
+            stored = f"{uuid.uuid4().hex}{source.suffix.lower()}"
+            shutil.copyfile(source, chat_root / stored)
+            body = (slide["caption"] or "").strip() or "ستريك محفوظ"
+            cursor = db.execute(
+                """INSERT INTO messages
+                   (sender_id, recipient_id, body, is_developer, created_at, image_name)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    slide["sender_id"],
+                    uid,
+                    body,
+                    int(sender and sender["role"] in {"developer", "helper"}),
+                    now(),
+                    stored,
+                ),
+            )
+            message_id = cursor.lastrowid
+            created = True
+            db.execute(
+                "INSERT INTO social_streak_saves (viewer_id, post_id, message_id) VALUES (?, ?, ?)",
+                (uid, slide["id"], message_id),
+            )
         db.execute(
             """UPDATE social_streak_views SET saved_at = ?
                WHERE story_key = ? AND viewer_id = ?""",
             (now(), key, uid),
         )
         db.commit()
+        if not created or stored is None:
+            return jsonify(saved=False, message_id=message_id)
         message = db.execute(
             """SELECT m.*, u.username sender_name, u.role sender_role
                FROM messages m JOIN users u ON u.id = m.sender_id
@@ -1045,7 +1121,7 @@ def register_social_games(
             {"story_key": key, "username": viewer["username"], "saved": True},
             to=f"user_{row['sender_id']}",
         )
-        return jsonify(saved=True, message_id=message_id)
+        return jsonify(saved=created, message_id=message_id)
 
     @app.post("/api/social/streaks")
     @require_auth
@@ -1072,6 +1148,14 @@ def register_social_games(
         audience = str(request.form.get("audience", "")).strip().lower()
         caption = str(request.form.get("caption", "")).strip()
         sound_id = request.form.get("sound_id", type=int)
+        sound_x = request.form.get("sound_x", type=float)
+        sound_y = request.form.get("sound_y", type=float)
+        if sound_x is None or sound_y is None or sound_id is None:
+            sound_x = None
+            sound_y = None
+        else:
+            sound_x = min(100.0, max(0.0, sound_x))
+            sound_y = min(100.0, max(0.0, sound_y))
         if origin not in {"camera", "gallery"}:
             return error("مصدر الملف يجب أن يكون الكاميرا أو المعرض")
         if audience not in {"global", "direct"}:
@@ -1114,9 +1198,9 @@ def register_social_games(
                 cursor = db.execute(
                     """INSERT INTO social_streak_posts
                        (sender_id, media_name, media_type, mime_type, origin, audience,
-                        caption, sent_at, sound_id, group_id)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (user_id(), filename, kind, mime, origin, audience, caption, sent_at, sound_id, group_id),
+                        caption, sent_at, sound_id, group_id, sound_x, sound_y)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (user_id(), filename, kind, mime, origin, audience, caption, sent_at, sound_id, group_id, sound_x, sound_y),
                 )
                 post_id = cursor.lastrowid
                 db.executemany(
@@ -1363,7 +1447,8 @@ def register_social_games(
         close_lonely_rooms()
         uid = user_id()
         rows = get_db().execute(
-            """SELECT DISTINCT r.*, u.username AS host_name
+            """SELECT DISTINCT r.*, u.username AS host_name, u.role AS host_role,
+                      p.user_id AS joined_id
                FROM social_game_rooms r
                JOIN users u ON u.id = r.host_id
                LEFT JOIN social_game_players p ON p.room_id = r.id AND p.user_id = ?
@@ -1371,6 +1456,12 @@ def register_social_games(
                ORDER BY r.updated_at DESC LIMIT 100""",
             (uid,),
         ).fetchall()
+        viewer = current_user()
+        if viewer["role"] != "developer":
+            rows = [
+                row for row in rows
+                if row["host_role"] != "helper" or row["host_id"] == uid or row["joined_id"]
+            ]
         return jsonify(rooms=[room_payload(row, uid, include_chat=False) for row in rows])
 
     @app.post("/api/social/rooms")
@@ -1783,28 +1874,40 @@ def register_social_games(
             return error("لا يمكن اختيار سؤال الآن", 409)
         data = json_body()
         category = str(data.get("category", "")).strip()
+        topic = str(data.get("topic", "")).strip()
         points = data.get("points")
         slot = data.get("slot", 0)
+        if " / " in category:
+            category, topic = [part.strip() for part in category.split(" / ", 1)]
         if (
             category not in state.get("categories", [])
+            or category not in SEEN_TOPICS
             or points not in SEEN_POINTS
             or not isinstance(slot, int)
             or slot not in {0, 1}
+            or (topic and topic not in SEEN_TOPICS[category])
         ):
             return error("التصنيف أو قيمة السؤال غير صالحة")
         key = f"{category}:{points}:{slot}"
         if key in state.get("used", []):
             return error("تم استخدام هذا السؤال")
-        row = get_db().execute(
-            """SELECT q.* FROM social_seen_questions q
-               WHERE q.category = ? AND q.points = ?
-                 AND NOT EXISTS (
-                   SELECT 1 FROM social_seen_asked a
-                   WHERE a.category = q.category AND a.points = q.points AND a.question = q.question
-                 )
-               ORDER BY q.id LIMIT 1""",
-            (category, points),
-        ).fetchone()
+        topic_names = (topic,) if topic else SEEN_TOPICS[category]
+        row = None
+        chosen_topic = topic
+        for name in topic_names:
+            row = get_db().execute(
+                """SELECT q.* FROM social_seen_questions q
+                   WHERE q.category = ? AND q.points = ?
+                     AND NOT EXISTS (
+                       SELECT 1 FROM social_seen_asked a
+                       WHERE a.category = q.category AND a.points = q.points AND a.question = q.question
+                     )
+                   ORDER BY q.id LIMIT 1""",
+                (topic_key(category, name), points),
+            ).fetchone()
+            if row is not None:
+                chosen_topic = name
+                break
         if row is None:
             return error("خلصت أسئلة هذه الخانة، وما نعيد السؤال")
         get_db().execute(
@@ -1816,6 +1919,7 @@ def register_social_games(
         state["active_question"] = {
             "id": row["id"],
             "category": category,
+            "topic": chosen_topic,
             "points": points,
             "slot": slot,
             "question": row["question"],

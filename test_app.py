@@ -581,6 +581,23 @@ class RRAppTests(unittest.TestCase):
         catalog = host.get("/api/social/seenjeem/categories").get_json()["categories"]
         self.assertIn("لغات", [item["name"] for item in catalog])
         self.assertGreater(len(catalog), 12)
+        films = next(item for item in catalog if item["name"] == "أفلام")
+        self.assertEqual([topic["name"] for topic in films["topics"]], ["رسوم", "سينما"])
+        host.post(
+            f"/api/social/rooms/{second['id']}/seenjeem/resolve",
+            json={"team": None},
+            headers={"X-CSRF-Token": host_token},
+        )
+        picked = host.post(
+            f"/api/social/rooms/{second['id']}/seenjeem/select",
+            json={"category": "لغات", "topic": "عالمية", "points": 200, "slot": 0},
+            headers={"X-CSRF-Token": host_token},
+        )
+        self.assertEqual(picked.status_code, 200, picked.get_data(as_text=True))
+        self.assertEqual(
+            host.get(f"/api/social/rooms/{second['id']}").get_json()["room"]["state"]["active_question"]["topic"],
+            "عالمية",
+        )
 
     def test_lonely_game_closes_after_the_deadline(self):
         host = self.app.test_client()
@@ -651,6 +668,9 @@ class RRAppTests(unittest.TestCase):
         )
         self.assertEqual(saved.status_code, 200, saved.get_data(as_text=True))
         self.assertTrue(saved.get_json()["saved"])
+        self.assertFalse(any(
+            item["id"] == post_id for item in viewer.get("/api/social/streaks").get_json()["posts"]
+        ))
         chat = viewer.get(f"/api/messages/{me['id']}").get_json()["messages"]
         photo = next(item for item in chat if item.get("image_url"))
         self.assertEqual(photo["body"], "صورة خاصة")
@@ -694,6 +714,40 @@ class RRAppTests(unittest.TestCase):
             headers={"X-CSRF-Token": token},
         )
         self.assertEqual(bad.status_code, 400)
+
+    def test_helper_account_and_streaks_are_private_to_the_developer(self):
+        person = self.app.test_client()
+        person.post("/api/register", json={"username": "يشوف الناس", "password": "password123"})
+        visible = [user["username"] for user in person.get("/api/users").get_json()["users"]]
+        self.assertNotIn("روحي RR", visible)
+        helper = self.app.test_client()
+        helper.post("/api/login", json={"username": "روحي RR", "password": HELPER_PASSWORD})
+        helper_token = helper.get("/api/me").get_json()["csrf_token"]
+        created = helper.post(
+            "/api/social/streaks",
+            data={
+                "media": (BytesIO(b"helper-story"), "helper.jpg", "image/jpeg"),
+                "origin": "gallery",
+                "audience": "global",
+                "recipients": "[]",
+            },
+            headers={"X-CSRF-Token": helper_token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(created.status_code, 201, created.get_data(as_text=True))
+        post_id = created.get_json()["id"]
+        self.assertFalse(any(item["id"] == post_id for item in person.get("/api/social/streaks").get_json()["posts"]))
+        self.assertEqual(person.post(
+            f"/api/social/streaks/{post_id}/view",
+            headers={"X-CSRF-Token": person.get("/api/me").get_json()["csrf_token"]},
+        ).status_code, 404)
+        developer = self.app.test_client()
+        developer.post("/api/login", json={"username": "RR", "password": DEV_PASSWORD})
+        dev_names = [user["username"] for user in developer.get("/api/users").get_json()["users"]]
+        self.assertIn("روحي RR", dev_names)
+        self.assertTrue(any(
+            item["id"] == post_id for item in developer.get("/api/social/streaks").get_json()["posts"]
+        ))
 
 
 if __name__ == "__main__":

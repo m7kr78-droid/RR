@@ -333,13 +333,23 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 #storyWho .avatar { width: 34px; height: 34px; border-radius: 50%; }
 #storyWho strong, #storyWho small { display: block; }
 #storyWho small { color: rgba(255,255,255,.75); font-size: 10px; }
-.story-viewer #storyPrev, .story-viewer #storyNext { position: absolute; top: 80px; bottom: 150px; width: 40%; z-index: 2; background: transparent; border: 0; }
-.story-viewer #storyPrev { left: 0; }
-.story-viewer #storyNext { right: 0; }
+.story-viewer header #storyPrev { position: static; width: auto; height: auto; }
+.story-viewer #storyNext { position: absolute; top: 80px; bottom: 150px; left: 0; width: 100%; z-index: 2; background: transparent; border: 0; }
 .story-foot { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px max(18px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.78)); }
 #storyCaption { position: static; margin: 0; text-align: center; }
 .story-viewers { min-height: 16px; font-size: 12px; text-align: center; color: #fff; }
 #saveStory { border: 0; border-radius: 999px; background: #fff; color: #171923; font-weight: 800; padding: 10px 22px; cursor: pointer; }
+.sound-sticker { position: absolute; z-index: 4; border: 0; border-radius: 999px; background: rgba(0,0,0,.62); color: #fff; padding: 8px 12px; font-weight: 800; cursor: grab; touch-action: none; }
+#storySound { z-index: 3; pointer-events: none; }
+.crop-stage { position: relative; overflow: hidden; touch-action: none; background: #080a0f; }
+#avatarCrop { height: 260px; border-radius: 18px; margin: 8px 0; }
+.post-preview-wrap.crop-stage { height: 340px; }
+.crop-stage img { position: absolute; max-width: none; }
+.snap-studio.manual-crop #snapStill { inset: auto; object-fit: fill; max-width: none; touch-action: none; }
+.topic-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.topic-picker strong { grid-column: 1 / -1; }
+.topic-picker button, .quiz-topic { border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; padding: 8px 10px; cursor: pointer; }
+.topic-picker button { background: rgba(255,255,255,.06); }
 #saveStory.hidden { display: none; }
 .message-bubble .reply-quote { margin: 0 0 6px; padding: 6px 8px; border-right: 3px solid rgba(255,255,255,.7); border-radius: 8px; background: rgba(0,0,0,.18); color: rgba(255,255,255,.86); font-size: 11px; }
 .message-bubble .message-photo, .message-bubble video { display: block; width: min(240px, 70vw); max-height: 320px; object-fit: cover; border-radius: 12px; margin-bottom: 6px; }

@@ -768,22 +768,10 @@ $("#avatarInput").addEventListener("change", () => {
   const file = $("#avatarInput").files[0];
   if (!file) return;
   state.avatarSource = file;
-  $("#avatarWidth").value = "100";
-  $("#avatarHeight").value = "100";
-  $("#avatarSizeLabel").textContent = "الأبعاد كاملة";
-  $("#avatarPreview").src = URL.createObjectURL(file);
+  const preview = $("#avatarPreview");
+  preview.onload = () => fitCrop(preview, $("#avatarCrop"));
+  preview.src = URL.createObjectURL(file);
   $("#avatarSizeSheet").classList.remove("hidden");
-});
-["avatarWidth", "avatarHeight"].forEach((id) => {
-  $("#" + id).addEventListener("input", () => {
-    const width = Number($("#avatarWidth").value);
-    const height = Number($("#avatarHeight").value);
-    $("#avatarSizeLabel").textContent = width === 100 && height === 100 ? "الأبعاد كاملة" : `${width}% × ${height}%`;
-    if (!state.avatarSource) return;
-    cropImageFile(state.avatarSource, width, height).then((file) => {
-      $("#avatarPreview").src = URL.createObjectURL(file);
-    }).catch(() => {});
-  });
 });
 $("#cancelAvatar").addEventListener("click", () => {
   state.avatarSource = null;
@@ -792,11 +780,7 @@ $("#cancelAvatar").addEventListener("click", () => {
 });
 $("#saveAvatar").addEventListener("click", async () => {
   if (!state.avatarSource) return;
-  const file = await cropImageFile(
-    state.avatarSource,
-    Number($("#avatarWidth").value),
-    Number($("#avatarHeight").value),
-  );
+  const file = await exportCrop(state.avatarSource, $("#avatarPreview"), $("#avatarCrop"));
   const form = new FormData();
   form.append("avatar", file);
   $("#saveAvatar").disabled = true;
@@ -1109,13 +1093,11 @@ $("#postImage").addEventListener("change", () => {
   const file = $("#postImage").files[0];
   if (!file) return;
   state.postSource = file;
-  resetSizeControls("post");
-  $("#postPreview").src = URL.createObjectURL(file);
+  const preview = $("#postPreview");
+  preview.onload = () => fitCrop(preview, $("#postPreviewWrap"));
+  preview.src = URL.createObjectURL(file);
   $("#postPreviewWrap").classList.remove("hidden");
   $("#postSizeControls").classList.remove("hidden");
-});
-["postWidth", "postHeight"].forEach((id) => {
-  $("#" + id).addEventListener("input", () => updateSizePreview("post"));
 });
 
 $$("[data-filter]").forEach((button) => button.addEventListener("click", () => {
@@ -1132,7 +1114,6 @@ function resetPostComposer() {
   $("#postPreviewWrap").classList.add("hidden");
   $("#postSizeControls").classList.add("hidden");
   state.postSource = null;
-  resetSizeControls("post");
   state.selectedFilter = "none";
   $$("[data-filter]").forEach((item) => item.classList.toggle("active", item.dataset.filter === "none"));
 }
@@ -1143,7 +1124,7 @@ $("#publishPost").addEventListener("click", async () => {
     toast("اختر صورة أولاً");
     return;
   }
-  const file = await cropImageFile(source, Number($("#postWidth").value), Number($("#postHeight").value));
+  const file = await exportCrop(source, $("#postPreview"), $("#postPreviewWrap"));
   const data = new FormData();
   data.append("image", file);
   data.append("caption", $("#postCaption").value);
@@ -1289,6 +1270,31 @@ $("#openSendSheet").addEventListener("click", () => {
   $("#snapSendSheet").classList.remove("hidden");
 });
 $("#clearSnapSound").addEventListener("click", () => chooseSnapSound(null));
+$("#showSoundSticker").addEventListener("click", () => {
+  if (!$("#streakSound").value) {
+    toast("اختر صوتًا أول");
+    return;
+  }
+  $("#soundSticker").classList.toggle("hidden");
+});
+(() => {
+  const sticker = $("#soundSticker");
+  let drag = null;
+  sticker.addEventListener("pointerdown", (event) => {
+    const box = sticker.getBoundingClientRect();
+    drag = { dx: event.clientX - box.left, dy: event.clientY - box.top };
+    sticker.setPointerCapture(event.pointerId);
+  });
+  sticker.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    const stage = $("#streakComposer").getBoundingClientRect();
+    const x = Math.min(stage.width - 40, Math.max(0, event.clientX - stage.left - drag.dx));
+    const y = Math.min(stage.height - 24, Math.max(0, event.clientY - stage.top - drag.dy));
+    sticker.style.left = `${x}px`;
+    sticker.style.top = `${y}px`;
+  });
+  sticker.addEventListener("pointerup", () => { drag = null; });
+})();
 $("#pickMediaButton").addEventListener("click", () => {
   state.socialOrigin = "gallery";
   $("#streakMediaInput").removeAttribute("capture");
@@ -1410,6 +1416,8 @@ function captureSnap() {
 }
 
 function setSocialMedia(file, append = false) {
+  const liveFrame = cropFrames.get($("#snapStill"));
+  if (state.socialMediaFile && liveFrame) state.socialMediaFile.rrCrop = { ...liveFrame };
   if (!append) state.snapSlides = [];
   state.snapSlides.push(file);
   if (state.snapSlides.length > 10) {
@@ -1420,20 +1428,24 @@ function setSocialMedia(file, append = false) {
   state.socialMediaFile = file;
   state.snapSource = file;
   renderSnapFilm();
-  resetSizeControls("snap");
   stopSnapCamera();
   const url = URL.createObjectURL(file);
   const still = $("#snapStill");
   const playback = $("#snapPlayback");
+  const studio = $("#streakComposer");
   if (file.type.startsWith("video/")) {
+    studio.classList.remove("manual-crop");
     still.classList.add("hidden");
     playback.classList.remove("hidden");
     playback.src = url;
+    stopOtherAudio(playback);
     playback.play().catch(() => {});
   } else {
     playback.pause();
     playback.classList.add("hidden");
     still.classList.remove("hidden");
+    studio.classList.add("manual-crop");
+    still.onload = () => fitCrop(still, studio);
     still.src = url;
   }
   $("#snapCamera").classList.add("hidden");
@@ -1442,53 +1454,109 @@ function setSocialMedia(file, append = false) {
   $("#snapSizeSheet").classList.toggle("hidden", !file.type.startsWith("image/"));
 }
 
-function resetSizeControls(kind) {
-  const width = kind === "post" ? $("#postWidth") : $("#snapWidth");
-  const height = kind === "post" ? $("#postHeight") : $("#snapHeight");
-  if (!width || !height) return;
-  width.value = "100";
-  height.value = "100";
-  updateSizePreview(kind);
+const cropFrames = new WeakMap();
+
+function fitCrop(img, stage) {
+  const box = stage.getBoundingClientRect();
+  const ratio = (img.naturalWidth || 1) / (img.naturalHeight || 1);
+  let width = box.width;
+  let height = width / ratio;
+  if (height < box.height) {
+    height = box.height;
+    width = height * ratio;
+  }
+  cropFrames.set(img, {
+    scale: 1,
+    baseWidth: width,
+    baseHeight: height,
+    left: (box.width - width) / 2,
+    top: (box.height - height) / 2,
+  });
+  paintCrop(img);
 }
 
-function updateSizePreview(kind) {
-  const width = Number((kind === "post" ? $("#postWidth") : $("#snapWidth")).value);
-  const height = Number((kind === "post" ? $("#postHeight") : $("#snapHeight")).value);
-  const label = kind === "post" ? $("#postSizeLabel") : $("#snapSizeLabel");
-  if (label) label.textContent = width === 100 && height === 100 ? "الأبعاد كاملة" : `${width}% × ${height}%`;
-  if (kind === "snap") {
-    const x = (100 - width) / 2;
-    const y = (100 - height) / 2;
-    $("#snapStill").style.clipPath = `inset(${y}% ${x}% ${y}% ${x}%)`;
-  }
-  if (kind === "post" && state.postSource) {
-    cropImageFile(state.postSource, width, height).then((file) => {
-      $("#postPreview").src = URL.createObjectURL(file);
-    }).catch(() => {});
-  }
+function paintCrop(img) {
+  const frame = cropFrames.get(img);
+  if (!frame) return;
+  img.style.width = `${frame.baseWidth * frame.scale}px`;
+  img.style.height = `${frame.baseHeight * frame.scale}px`;
+  img.style.left = `${frame.left}px`;
+  img.style.top = `${frame.top}px`;
 }
 
-function cropImageFile(file, widthPercent, heightPercent) {
-  if (!file?.type?.startsWith("image/") || (widthPercent >= 99 && heightPercent >= 99)) {
-    return Promise.resolve(file);
-  }
+function zoomCrop(img, stage, clientX, clientY, factor) {
+  const frame = cropFrames.get(img);
+  if (!frame) return;
+  const box = stage.getBoundingClientRect();
+  const next = Math.min(5, Math.max(1, frame.scale * factor));
+  const applied = next / frame.scale;
+  const px = clientX - box.left;
+  const py = clientY - box.top;
+  frame.left = px - (px - frame.left) * applied;
+  frame.top = py - (py - frame.top) * applied;
+  frame.scale = next;
+  paintCrop(img);
+}
+
+function bindCrop(img, stage) {
+  if (!img || !stage || img.dataset.cropBound) return;
+  img.dataset.cropBound = "1";
+  stage.addEventListener("wheel", (event) => {
+    if (img.classList.contains("hidden") || !cropFrames.get(img)) return;
+    event.preventDefault();
+    zoomCrop(img, stage, event.clientX, event.clientY, event.deltaY < 0 ? 1.08 : 1 / 1.08);
+  }, { passive: false });
+  const pointers = new Map();
+  let pinch = 0;
+  stage.addEventListener("pointerdown", (event) => {
+    if (!cropFrames.get(img) || img.classList.contains("hidden")) return;
+    if (event.target.closest("button, a, input, textarea, select, .snap-sheet, .snap-bar, .snap-top, .sound-sticker")) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  });
+  stage.addEventListener("pointermove", (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    const previous = pointers.get(event.pointerId);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const frame = cropFrames.get(img);
+    if (!frame) return;
+    if (pointers.size >= 2) {
+      const pts = [...pointers.values()];
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (pinch) {
+        zoomCrop(img, stage, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2, dist / pinch);
+      }
+      pinch = dist;
+      return;
+    }
+    frame.left += event.clientX - previous.x;
+    frame.top += event.clientY - previous.y;
+    paintCrop(img);
+  });
+  const release = (event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = 0;
+  };
+  stage.addEventListener("pointerup", release);
+  stage.addEventListener("pointercancel", release);
+}
+
+function exportCrop(file, img, stage) {
+  const frame = file?.rrCrop || cropFrames.get(img);
+  if (!file?.type?.startsWith("image/") || !frame || !stage) return Promise.resolve(file);
+  const box = stage.getBoundingClientRect();
   return createImageBitmap(file).then((bitmap) => new Promise((resolve) => {
-    const sw = Math.max(1, Math.round(bitmap.width * widthPercent / 100));
-    const sh = Math.max(1, Math.round(bitmap.height * heightPercent / 100));
+    const shownW = frame.baseWidth * frame.scale;
+    const shownH = frame.baseHeight * frame.scale;
+    const scaleX = bitmap.width / shownW;
+    const scaleY = bitmap.height / shownH;
+    const sx = Math.max(0, Math.min(bitmap.width - 1, -frame.left * scaleX));
+    const sy = Math.max(0, Math.min(bitmap.height - 1, -frame.top * scaleY));
+    const sw = Math.max(1, Math.min(bitmap.width - sx, box.width * scaleX));
+    const sh = Math.max(1, Math.min(bitmap.height - sy, box.height * scaleY));
     const canvas = document.createElement("canvas");
-    canvas.width = sw;
-    canvas.height = sh;
-    canvas.getContext("2d").drawImage(
-      bitmap,
-      Math.round((bitmap.width - sw) / 2),
-      Math.round((bitmap.height - sh) / 2),
-      sw,
-      sh,
-      0,
-      0,
-      sw,
-      sh,
-    );
+    canvas.width = Math.max(1, Math.round(sw));
+    canvas.height = Math.max(1, Math.round(sh));
+    canvas.getContext("2d").drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     bitmap.close?.();
     canvas.toBlob((blob) => {
       resolve(blob ? new File([blob], `rr-photo-${Date.now()}.jpg`, { type: "image/jpeg" }) : file);
@@ -1496,9 +1564,17 @@ function cropImageFile(file, widthPercent, heightPercent) {
   }));
 }
 
-["snapWidth", "snapHeight"].forEach((id) => {
-  $("#" + id).addEventListener("input", () => updateSizePreview("snap"));
-});
+bindCrop($("#snapStill"), $("#streakComposer"));
+bindCrop($("#postPreview"), $("#postPreviewWrap"));
+bindCrop($("#avatarPreview"), $("#avatarCrop"));
+
+function stopOtherAudio(current) {
+  document.querySelectorAll("audio").forEach((audio) => {
+    if (audio !== current) audio.pause();
+  });
+  if (state.snapAudio && state.snapAudio !== current) state.snapAudio.pause();
+  if (state.storyAudio && state.storyAudio !== current) state.storyAudio.pause();
+}
 
 function chooseSnapSound(sound) {
   $("#streakSound").value = sound ? String(sound.id) : "";
@@ -1506,10 +1582,18 @@ function chooseSnapSound(sound) {
   $("#openSoundSheet").textContent = sound ? sound.name : "صوت";
   $$("#snapSoundList .snap-sound").forEach((button) => button.classList.toggle("active", button.dataset.id === String(sound?.id || "")));
   stopSnapAudio();
+  const sticker = $("#soundSticker");
   if (sound?.audio_url) {
+    stopOtherAudio();
     state.snapAudio = new Audio(sound.audio_url);
     state.snapAudio.loop = true;
     state.snapAudio.play().catch(() => {});
+    sticker.textContent = `♫ ${sound.name}`;
+    sticker.style.left = "50%";
+    sticker.style.top = "72%";
+    sticker.classList.remove("hidden");
+  } else {
+    sticker.classList.add("hidden");
   }
   $("#snapSoundSheet").classList.add("hidden");
 }
@@ -1617,12 +1701,21 @@ $("#sendStreak").addEventListener("click", async () => {
     toast("اختر مستلمًا أو فعّل الستريك العام");
     return;
   }
-  const width = Number($("#snapWidth").value);
-  const height = Number($("#snapHeight").value);
+  const liveFrame = cropFrames.get($("#snapStill"));
+  if (state.socialMediaFile && liveFrame) state.socialMediaFile.rrCrop = { ...liveFrame };
   const form = new FormData();
   for (const file of state.snapSlides) {
-    const media = file.type.startsWith("image/") ? await cropImageFile(file, width, height) : file;
+    const media = file.type.startsWith("image/")
+      ? await exportCrop(file, $("#snapStill"), $("#streakComposer"))
+      : file;
     form.append("media", media);
+  }
+  const sticker = $("#soundSticker");
+  if ($("#streakSound").value && sticker && !sticker.classList.contains("hidden")) {
+    const box = $("#streakComposer").getBoundingClientRect();
+    const place = sticker.getBoundingClientRect();
+    form.append("sound_x", String(((place.left - box.left) / box.width) * 100));
+    form.append("sound_y", String(((place.top - box.top) / box.height) * 100));
   }
   form.append("recipients", JSON.stringify(recipients));
   form.append("audience", $("#globalStreak").checked ? "global" : "direct");
@@ -1791,22 +1884,32 @@ function showStorySlide() {
     image.classList.add("hidden");
     video.classList.remove("hidden");
     video.src = slide.media_url;
+    video.onended = null;
+    stopOtherAudio(video);
     video.play().catch(() => {});
-    video.onended = () => { state.storySlide += 1; showStorySlide(); };
   } else {
     video.pause();
     video.classList.add("hidden");
     image.classList.remove("hidden");
     image.src = slide.media_url;
-    state.storyTimer = setTimeout(() => { state.storySlide += 1; showStorySlide(); }, 5000);
   }
-  $("#storyCaption").textContent = current.caption || (current.sound_name ? `♫ ${current.sound_name}` : "");
+  const soundMark = $("#storySound");
+  if (current.sound_name && current.sound_x != null && current.sound_y != null) {
+    soundMark.textContent = `♫ ${current.sound_name}`;
+    soundMark.style.left = `${current.sound_x}%`;
+    soundMark.style.top = `${current.sound_y}%`;
+    soundMark.classList.remove("hidden");
+  } else {
+    soundMark.classList.add("hidden");
+  }
+  $("#storyCaption").textContent = current.caption || "";
   state.storyAudio?.pause();
   if (current.sound_url) {
     if (!state.storyAudio || state.storyAudio.src !== new URL(current.sound_url, location.href).href) {
       state.storyAudio = new Audio(current.sound_url);
       state.storyAudio.loop = true;
     }
+    stopOtherAudio(state.storyAudio);
     state.storyAudio.play().catch(() => {});
   }
 }
@@ -1821,8 +1924,8 @@ $("#saveStory").addEventListener("click", async () => {
   try {
     const data = await api(`/api/social/streaks/${slide.id || item.id}/save`, { method: "POST", body: {} });
     item.saved = true;
-    $("#saveStory").textContent = "محفوظ";
-    toast(data.saved ? "انحفظت الصورة بالمحادثة" : "الصورة محفوظة من قبل");
+    toast(data.saved ? "انحفظ الستريك وانتقل للمحادثة" : "الستريك محفوظ من قبل");
+    closeStory();
   } catch (error) {
     toast(error.message);
   }
@@ -1990,6 +2093,7 @@ $("#previewSoundTrim").addEventListener("click", () => {
   const start = Number($("#soundTrimStart").value);
   const end = Number($("#soundTrimEnd").value);
   audio.currentTime = start;
+  stopOtherAudio(audio);
   audio.play().catch(() => {});
   audio.onTimeStop = end;
 });
@@ -2073,6 +2177,7 @@ function renderSounds(sounds) {
     const audio = document.createElement("audio");
     audio.controls = true;
     audio.src = sound.audio_url || sound.url || `/api/social/media/${encodeURIComponent(sound.filename)}`;
+    audio.addEventListener("play", () => stopOtherAudio(audio));
     card.append(meta, audio);
     if (sound.owner_id === state.me?.id || state.me?.role === "developer") {
       const remove = document.createElement("button");
@@ -2418,6 +2523,37 @@ function seenQuestions() {
   return [100, 200, 400, 600].flatMap((points) => [{ points, slot: 0 }, { points, slot: 1 }]);
 }
 
+function pickSeenTopic(category, question, holder) {
+  holder.querySelector(".topic-picker")?.remove();
+  const topics = category.topics || [];
+  if (!topics.length) {
+    gameAction("seenjeem/select", {
+      category: category.name,
+      points: question.points,
+      slot: question.slot || 0,
+    });
+    return;
+  }
+  const picker = document.createElement("div");
+  picker.className = "topic-picker";
+  const title = document.createElement("strong");
+  title.textContent = `اختر فئة ${category.name}`;
+  picker.append(title);
+  topics.forEach((topic) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = topic.name;
+    button.addEventListener("click", () => gameAction("seenjeem/select", {
+      category: category.name,
+      topic: topic.name,
+      points: question.points,
+      slot: question.slot || 0,
+    }));
+    picker.append(button);
+  });
+  holder.append(picker);
+}
+
 function renderSeenJeem(room, container) {
   const game = room.state || {};
   const catalog = game.catalog || [];
@@ -2430,7 +2566,7 @@ function renderSeenJeem(room, container) {
       <h3>إعداد سين جيم</h3>
       <input id="teamOneName" placeholder="اسم الفريق الأول" value="الفريق الأول">
       <input id="teamTwoName" placeholder="اسم الفريق الثاني" value="الفريق الثاني">
-      <p>اختر الفئات التي تريدها. كل فئة فيها سؤالان لـ 100 و200 و400 و600، والصعوبة تزيد مع النقاط.</p>
+      <p>اختر الخانات. داخل كل خانة، مثل الأفلام، تختار فئتها قبل السؤال. ونفس الشيء لباقي الخانات.</p>
       <div id="quizCategories" class="quiz-categories"></div>
       <button id="startQuiz" class="primary-small" type="button">بدء اللعبة</button>`;
     container.append(setup);
@@ -2510,11 +2646,7 @@ function renderSeenJeem(room, container) {
       button.className = `quiz-cell${used ? " used" : ""}`;
       button.textContent = question.points;
       button.disabled = Boolean(used || phase === "finished");
-      button.addEventListener("click", () => gameAction("seenjeem/select", {
-        category: info.name,
-        points: question.points,
-        slot: question.slot || 0,
-      }));
+      button.addEventListener("click", () => pickSeenTopic(info, question, column));
       column.append(button);
     });
     board.append(column);
@@ -2535,7 +2667,7 @@ function renderActiveQuestion(room, game, container) {
     card.append(image);
   }
   const meta = document.createElement("p");
-  meta.textContent = `${question.category} • ${question.points} نقطة • ${question.passed ? "فرصة الفريق الثاني" : "فرصة الفريق الأول"}`;
+  meta.textContent = `${question.category}${question.topic ? ` / ${question.topic}` : ""} • ${question.points} نقطة • ${question.passed ? "فرصة الفريق الثاني" : "فرصة الفريق الأول"}`;
   const timer = document.createElement("div");
   timer.className = "question-timer";
   const text = document.createElement("h2");
