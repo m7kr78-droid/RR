@@ -498,7 +498,16 @@ function connectSocket() {
     else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
   });
   state.socket.on("room-updated", (room) => {
+    if (room.removed || room.status === "closed") {
+      if (state.activeRoom?.id === room.id) exitClosedRoom();
+      else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
+      return;
+    }
     if (state.activeRoom?.id === room.id) refreshActiveRoom();
+    else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
+  });
+  state.socket.on("room-closed", ({ id }) => {
+    if (state.activeRoom?.id === id) exitClosedRoom();
     else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
   });
   state.socket.on("room-chat-new", (message) => {
@@ -1841,12 +1850,17 @@ $$("[data-game-type]").forEach((button) => button.addEventListener("click", asyn
   }
 }));
 $("#refreshGames").addEventListener("click", loadGameRooms);
-$("#leaveGame").addEventListener("click", () => {
+$("#leaveGame").addEventListener("click", async () => {
+  const room = state.activeRoom;
   state.activeRoom = null;
   clearInterval(state.gameTimer);
+  clearInterval(state.roomCloseTimer);
   $("#gameRoom").classList.add("hidden");
   $("#gamesHome").classList.remove("hidden");
   $("#balootRules").classList.add("hidden");
+  if (room) {
+    try { await api(`/api/social/rooms/${room.id}/leave`, { method: "POST" }); } catch {}
+  }
   loadGameRooms();
 });
 $("#shareGame").addEventListener("click", async () => {
@@ -1876,7 +1890,8 @@ async function loadGameRooms() {
       const title = document.createElement("strong");
       title.textContent = gameName(room.game_type);
       const details = document.createElement("small");
-      details.textContent = `${room.host_name || "غرفة عامة"} • ${room.player_count || room.players?.length || 1} لاعبين • ${room.code}`;
+      const count = room.players?.length ?? room.player_count ?? 0;
+      details.textContent = `${room.host_name || "غرفة عامة"} • ${count} لاعبين • ${room.code || ""}`;
       const join = document.createElement("button");
       join.type = "button";
       join.textContent = "دخول اللعبة";
@@ -1937,6 +1952,17 @@ async function refreshActiveRoom() {
   } catch {}
 }
 
+function exitClosedRoom() {
+  state.activeRoom = null;
+  clearInterval(state.gameTimer);
+  clearInterval(state.roomCloseTimer);
+  $("#gameRoom").classList.add("hidden");
+  $("#gamesHome").classList.remove("hidden");
+  $("#balootRules").classList.add("hidden");
+  toast("انقفلت اللعبة لأن ما فيها لاعبين كافيين");
+  loadGameRooms();
+}
+
 function renderGameRoom(room) {
   const lobby = $("#gameLobby");
   lobby.replaceChildren();
@@ -1946,6 +1972,20 @@ function renderGameRoom(room) {
     chip.textContent = `${player.username}${player.team ? ` • فريق ${player.team}` : ""}`;
     lobby.append(chip);
   });
+  clearInterval(state.roomCloseTimer);
+  if ((room.players || []).length < 2 && room.closes_at) {
+    const note = document.createElement("p");
+    note.className = "room-close-note";
+    lobby.append(note);
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((new Date(room.closes_at).getTime() - Date.now()) / 1000));
+      note.textContent = left
+        ? `تنقفل الغرفة بعد ${left} ثانية إذا ما دخل لاعب ثاني`
+        : "جاري إقفال الغرفة";
+    };
+    tick();
+    state.roomCloseTimer = setInterval(tick, 250);
+  }
   const board = $("#gameBoard");
   board.replaceChildren();
   if (room.game_type === "xo") renderXO(room, board);
@@ -1983,6 +2023,9 @@ function renderXO(room, container) {
   container.append(status, board);
 }
 
+const UNO_COLORS = [["red", "أحمر"], ["yellow", "أصفر"], ["green", "أخضر"], ["blue", "أزرق"]];
+const UNO_LABELS = { skip: "تخطي", reverse: "عكس", draw2: "+2", wild: "لون", draw4: "+4" };
+
 function renderUNO(room, container) {
   const game = room.state || {};
   const table = document.createElement("div");
@@ -1991,30 +2034,42 @@ function renderUNO(room, container) {
   const currentId = game.player_order?.[game.turn_index];
   const current = room.players.find((player) => player.id === currentId);
   const winner = room.players.find((player) => player.id === game.winner);
+  const colorName = Object.fromEntries(UNO_COLORS)[game.current_color] || "";
   status.textContent = game.winner
     ? `الفائز: ${winner?.username || game.winner}`
-    : `الدور: ${current?.username || "بانتظار بدء اللعبة"}`;
+    : game.phase === "playing"
+      ? `الدور: ${current?.username || "..."}${colorName ? ` • اللون: ${colorName}` : ""}`
+      : "بانتظار بدء اللعبة";
   table.append(status);
-  if (!game.started) {
+  if (game.phase !== "playing" && game.phase !== "finished") {
     const start = document.createElement("button");
     start.className = "primary-small";
     start.textContent = "بدء أونو";
     start.addEventListener("click", () => gameAction("start", {}));
     table.append(start);
-  } else {
+  } else if (game.phase === "playing") {
+    const counts = document.createElement("p");
+    counts.textContent = (room.players || []).map((player) => {
+      const total = game.hand_counts?.[player.id] ?? game.hand_counts?.[String(player.id)] ?? 0;
+      return `${player.username}: ${total}`;
+    }).join(" • ");
     const discard = document.createElement("div");
-    discard.innerHTML = "<small>آخر ورقة</small><br>";
+    discard.className = "uno-discard";
+    const caption = document.createElement("small");
+    caption.textContent = "آخر ورقة";
+    discard.append(caption);
     const topCard = Array.isArray(game.discard) ? game.discard[game.discard.length - 1] : game.discard;
     if (topCard) discard.append(createUnoCard(topCard, false));
-    table.append(discard);
     const hand = document.createElement("div");
     hand.className = "uno-hand";
-    (game.your_hand || game.hand || []).forEach((card, index) => {
+    (game.your_hand || []).forEach((card, index) => {
       const element = createUnoCard(card, true);
-      element.addEventListener("click", async () => {
-        let color = null;
-        if (card.color === "wild") color = window.prompt("اختر اللون: red, blue, green, yellow", "red");
-        await gameAction("uno/play", { card_index: index, color });
+      element.addEventListener("click", () => {
+        if (card.color === "wild") {
+          chooseUnoColor(table, (color) => gameAction("uno/play", { card_index: index, color }));
+          return;
+        }
+        gameAction("uno/play", { card_index: index, color: null });
       });
       hand.append(element);
     });
@@ -2022,16 +2077,31 @@ function renderUNO(room, container) {
     draw.className = "primary-small";
     draw.textContent = "سحب ورقة";
     draw.addEventListener("click", () => gameAction("uno/draw", {}));
-    table.append(hand, draw);
+    table.append(counts, discard, hand, draw);
   }
   container.append(table);
 }
 
+function chooseUnoColor(table, onChoose) {
+  table.querySelector(".uno-colors")?.remove();
+  const picker = document.createElement("div");
+  picker.className = "uno-colors";
+  UNO_COLORS.forEach(([value, label]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `uno-${value}`;
+    button.textContent = label;
+    button.addEventListener("click", () => onChoose(value));
+    picker.append(button);
+  });
+  table.append(picker);
+}
+
 function createUnoCard(card, interactive) {
   const element = document.createElement(interactive ? "button" : "span");
-  element.type = interactive ? "button" : undefined;
+  if (interactive) element.type = "button";
   element.className = `uno-card uno-${card.color || "wild"}`;
-  element.textContent = card.label || card.value || card.action || "?";
+  element.textContent = UNO_LABELS[card.value] || card.label || card.value || "?";
   return element;
 }
 

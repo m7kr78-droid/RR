@@ -1,7 +1,9 @@
 import importlib
 import os
+import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 
@@ -394,7 +396,16 @@ class RRAppTests(unittest.TestCase):
             headers={"X-CSRF-Token": host_token},
         )
         uno_room = host.get(f"/api/social/rooms/{uno['id']}").get_json()["room"]
+        self.assertEqual(uno_room["state"]["phase"], "playing")
         self.assertEqual(len(uno_room["state"]["your_hand"]), 7)
+        self.assertIsNone(uno_room["closes_at"])
+        guest.post(
+            f"/api/social/rooms/{uno['id']}/leave",
+            headers={"X-CSRF-Token": guest_token},
+        )
+        waiting = host.get(f"/api/social/rooms/{uno['id']}").get_json()["room"]
+        self.assertEqual(waiting["player_count"], 1)
+        self.assertTrue(waiting["closes_at"])
 
         quiz = host.post(
             "/api/social/rooms",
@@ -429,6 +440,30 @@ class RRAppTests(unittest.TestCase):
             headers={"X-CSRF-Token": host_token},
         )
         self.assertEqual(response.status_code, 200)
+
+    def test_lonely_game_closes_after_the_deadline(self):
+        host = self.app.test_client()
+        host.post("/api/register", json={"username": "غرفة فاضية", "password": "password123"})
+        token = host.get("/api/me").get_json()["csrf_token"]
+        created = host.post(
+            "/api/social/rooms",
+            json={"name": "بدون لاعبين", "game_type": "uno", "visibility": "public"},
+            headers={"X-CSRF-Token": token},
+        ).get_json()
+        room = host.get(f"/api/social/rooms/{created['id']}").get_json()["room"]
+        self.assertEqual(room["player_count"], 1)
+        self.assertTrue(room["closes_at"])
+        past = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(timespec="seconds")
+        database = sqlite3.connect(os.environ["RR_DATABASE"])
+        database.execute(
+            "UPDATE social_game_rooms SET closes_at = ? WHERE id = ?",
+            (past, created["id"]),
+        )
+        database.commit()
+        database.close()
+        rooms = host.get("/api/social/rooms").get_json()["rooms"]
+        self.assertFalse(any(item["id"] == created["id"] for item in rooms))
+        self.assertEqual(host.get(f"/api/social/rooms/{created['id']}").status_code, 404)
 
 
 if __name__ == "__main__":

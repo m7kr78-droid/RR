@@ -9,6 +9,8 @@ import json
 import mimetypes
 import secrets
 import sqlite3
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -354,6 +356,11 @@ def register_social_games(
         }
         if "sound_id" not in streak_columns:
             init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_id INTEGER")
+        room_columns = {
+            row[1] for row in init_connection.execute("PRAGMA table_info(social_game_rooms)")
+        }
+        if "closes_at" not in room_columns:
+            init_connection.execute("ALTER TABLE social_game_rooms ADD COLUMN closes_at TEXT")
         init_connection.execute("DELETE FROM social_seen_questions")
         for category, questions in SEEN_QUESTIONS.items():
             init_connection.executemany(
@@ -494,6 +501,8 @@ def register_social_games(
             "max_players": room["max_players"],
             "players": [dict(player) for player in players],
             "state": state,
+            "player_count": len(players),
+            "closes_at": room["closes_at"] if "closes_at" in room.keys() else None,
             "created_at": room["created_at"],
             "updated_at": room["updated_at"],
         }
@@ -534,6 +543,60 @@ def register_social_games(
                    SET state_json = ?, status = ?, updated_at = ? WHERE id = ?""",
                 (json.dumps(state, ensure_ascii=False), status, now(), room_id),
             )
+
+    def sync_room_lifetime(room_id):
+        count = get_db().execute(
+            "SELECT COUNT(*) AS total FROM social_game_players WHERE room_id = ?",
+            (room_id,),
+        ).fetchone()["total"]
+        if count >= 2:
+            get_db().execute(
+                "UPDATE social_game_rooms SET closes_at = NULL WHERE id = ?",
+                (room_id,),
+            )
+            return
+        current = get_db().execute(
+            "SELECT closes_at FROM social_game_rooms WHERE id = ?",
+            (room_id,),
+        ).fetchone()
+        if current and current["closes_at"]:
+            return
+        deadline = (datetime.now(timezone.utc) + timedelta(seconds=20)).isoformat(timespec="seconds")
+        get_db().execute(
+            "UPDATE social_game_rooms SET closes_at = ? WHERE id = ?",
+            (deadline, room_id),
+        )
+
+    def close_lonely_rooms():
+        connection = sqlite3.connect(str(database_path), timeout=5)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        closed = []
+        try:
+            due = connection.execute(
+                """SELECT id, visibility FROM social_game_rooms
+                   WHERE closes_at IS NOT NULL AND closes_at <= ?""",
+                (now(),),
+            ).fetchall()
+            for row in due:
+                players = connection.execute(
+                    "SELECT user_id FROM social_game_players WHERE room_id = ?",
+                    (row["id"],),
+                ).fetchall()
+                connection.execute("DELETE FROM social_game_rooms WHERE id = ?", (row["id"],))
+                closed.append((row["id"], [player["user_id"] for player in players]))
+            if closed:
+                connection.commit()
+        finally:
+            connection.close()
+        if not closed:
+            return []
+        with app.app_context():
+            for room_id, player_ids in closed:
+                for target in player_ids:
+                    socketio.emit("room-closed", {"id": room_id}, to=f"user_{target}")
+                socketio.emit("room-updated", {"id": room_id, "status": "closed", "removed": True})
+        return [room_id for room_id, _players in closed]
 
     def broadcast_room(room_id):
         room = room_row(room_id)
@@ -834,6 +897,7 @@ def register_social_games(
     @app.get("/api/social/rooms")
     @require_auth
     def social_room_list():
+        close_lonely_rooms()
         uid = user_id()
         rows = get_db().execute(
             """SELECT DISTINCT r.*, u.username AS host_name
@@ -890,6 +954,7 @@ def register_social_games(
         if game_type == "baloot":
             state["seats"][0] = uid
             save_room_state(room_id, state)
+        sync_room_lifetime(room_id)
         get_db().commit()
         broadcast_room(room_id)
         return jsonify(ok=True, id=room_id, code=code), 201
@@ -926,9 +991,37 @@ def register_social_games(
             state = load_state(room)
             state["seats"][seat] = uid
             save_room_state(room_id, state)
+        sync_room_lifetime(room_id)
         get_db().commit()
         broadcast_room(room_id)
         return jsonify(ok=True, seat=seat)
+
+    @app.post("/api/social/rooms/<int:room_id>/leave")
+    @require_auth
+    def social_room_leave(room_id):
+        room, failure = room_access(room_id)
+        if failure:
+            return failure
+        uid = user_id()
+        get_db().execute(
+            "DELETE FROM social_game_players WHERE room_id = ? AND user_id = ?",
+            (room_id, uid),
+        )
+        remaining = room_players(room_id)
+        if room["game_type"] == "baloot":
+            state = load_state(room)
+            seats = state.get("seats") or [None, None, None, None]
+            state["seats"] = [None if seat == uid else seat for seat in seats]
+            save_room_state(room_id, state)
+        if remaining and room["host_id"] == uid:
+            get_db().execute(
+                "UPDATE social_game_rooms SET host_id = ? WHERE id = ?",
+                (remaining[0]["id"], room_id),
+            )
+        sync_room_lifetime(room_id)
+        get_db().commit()
+        broadcast_room(room_id)
+        return jsonify(ok=True)
 
     @app.post("/api/social/rooms/join")
     @require_auth
@@ -1337,4 +1430,14 @@ def register_social_games(
     @require_auth
     def social_baloot_rules():
         return jsonify(rules=BALOOT_RULES)
+
+    def sweep_lonely_rooms():
+        while True:
+            time.sleep(2)
+            try:
+                close_lonely_rooms()
+            except Exception:
+                continue
+
+    threading.Thread(target=sweep_lonely_rooms, name="rr-room-sweeper", daemon=True).start()
 

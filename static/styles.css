@@ -355,6 +355,11 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .uno-table { min-height: 430px; border-radius: 25px; padding: 25px; background: radial-gradient(circle,#286046,#12352a); text-align: center; }
 .uno-card { display: inline-grid; place-items: center; width: 72px; height: 105px; margin: 4px; border: 4px solid #fff; border-radius: 12px; color: #fff; font-weight: 800; box-shadow: 0 5px 12px rgba(0,0,0,.25); cursor: pointer; }
 .uno-red { background:#db3b35}.uno-blue{background:#3274d9}.uno-green{background:#2c9b57}.uno-yellow{background:#d7ad27}.uno-wild{background:#252936}
+.uno-hand { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 16px; }
+.uno-discard { margin: 12px 0; }
+.uno-colors { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
+.uno-colors button { border: 0; border-radius: 999px; padding: 8px 14px; color: #fff; cursor: pointer; }
+.room-close-note { width: 100%; margin: 8px 0 0; color: #ffb089; font-size: 12px; }
 .quiz-setup { padding: 15px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); }
 .quiz-setup input:not([type="checkbox"]) { width: 100%; height: 42px; margin-bottom: 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: #0d1018; color: var(--text); padding: 0 12px; }
 .quiz-categories { display: grid; grid-template-columns: repeat(auto-fill,minmax(104px,1fr)); gap: 8px; margin: 12px 0; }
