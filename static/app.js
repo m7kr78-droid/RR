@@ -24,6 +24,7 @@ const state = {
   recordedChunks: [],
   activeRoom: null,
   gameTimer: null,
+  gameVoice: null,
   recordedSoundFile: null,
   snapStream: null,
   snapFacing: "environment",
@@ -510,6 +511,7 @@ function connectSocket() {
     if (state.activeRoom?.id === id) exitClosedRoom();
     else if (!$("#gamesPane").classList.contains("hidden")) loadGameRooms();
   });
+  state.socket.on("game-voice:signal", handleGameVoiceSignal);
   state.socket.on("room-chat-new", (message) => {
     if (state.activeRoom?.id === message.room_id) refreshActiveRoom();
   });
@@ -1852,6 +1854,7 @@ $$("[data-game-type]").forEach((button) => button.addEventListener("click", asyn
 $("#refreshGames").addEventListener("click", loadGameRooms);
 $("#leaveGame").addEventListener("click", async () => {
   const room = state.activeRoom;
+  stopGameVoice();
   state.activeRoom = null;
   clearInterval(state.gameTimer);
   clearInterval(state.roomCloseTimer);
@@ -1936,12 +1939,15 @@ async function joinGameRoom(idOrCode, knownCode = null) {
 }
 
 function openGameRoom(room) {
+  const sameRoom = state.gameVoice?.roomId === room.id;
   state.activeRoom = room;
   $("#gamesHome").classList.add("hidden");
   $("#gameRoom").classList.remove("hidden");
   $("#gameRoomTitle").textContent = gameName(room.game_type);
   $("#gameRoomCode").textContent = `رمز الغرفة: ${room.code}`;
   renderGameRoom(room);
+  if (!sameRoom) startGameVoice(room);
+  else syncGameVoicePeers(room);
 }
 
 async function refreshActiveRoom() {
@@ -1953,6 +1959,7 @@ async function refreshActiveRoom() {
 }
 
 function exitClosedRoom() {
+  stopGameVoice();
   state.activeRoom = null;
   clearInterval(state.gameTimer);
   clearInterval(state.roomCloseTimer);
@@ -2236,8 +2243,13 @@ function renderActiveQuestion(room, game, container) {
   answer.textContent = `الإجابة: ${question.answer || "عند مضيف اللعبة"}`;
   const reveal = document.createElement("button");
   reveal.className = "secondary-button";
-  reveal.textContent = "إظهار الإجابة";
-  reveal.addEventListener("click", () => answer.classList.remove("hidden"));
+  reveal.textContent = "إظهار الإجابة للطرفين";
+  if (question.revealed && question.answer) answer.classList.remove("hidden");
+  if (room.host?.id === state.me?.id && !question.revealed) {
+    reveal.addEventListener("click", () => gameAction("seenjeem/reveal", {}));
+  } else {
+    reveal.classList.add("hidden");
+  }
   const pass = document.createElement("button");
   pass.className = "secondary-button";
   pass.textContent = question.passed ? "انتقلت الفرصة، وللفريق الثاني 60 ثانية" : "تمرير للفريق الثاني";
@@ -2350,6 +2362,159 @@ function renderGameMessages(messages) {
   });
   container.scrollTop = container.scrollHeight;
 }
+
+function emptyGameVoice(roomId = null) {
+  return { roomId, stream: null, muted: true, peers: new Map(), audios: new Map() };
+}
+
+function signalVoice(targetId, kind, payload) {
+  const voice = state.gameVoice;
+  if (!voice?.roomId || !state.socket?.connected) return;
+  const body = payload?.toJSON ? payload.toJSON() : payload;
+  state.socket.emit("game-voice:signal", {
+    room_id: voice.roomId,
+    target_id: targetId,
+    kind,
+    payload: body,
+  });
+}
+
+function updateGameMicButton() {
+  const button = $("#gameMic");
+  if (!button) return;
+  const live = Boolean(state.gameVoice && !state.gameVoice.muted);
+  button.textContent = live ? "المايك شغال" : "المايك مغلق";
+  button.classList.toggle("live", live);
+}
+
+function dropVoicePeer(peerId) {
+  const voice = state.gameVoice;
+  if (!voice) return;
+  voice.peers.get(peerId)?.close();
+  voice.peers.delete(peerId);
+  voice.audios.get(peerId)?.remove();
+  voice.audios.delete(peerId);
+}
+
+function ensureVoicePeer(peerId, asOfferer) {
+  const voice = state.gameVoice;
+  if (!voice) return null;
+  if (voice.peers.has(peerId)) return voice.peers.get(peerId);
+  const peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  voice.peers.set(peerId, peer);
+  peer.onicecandidate = ({ candidate }) => {
+    if (candidate) signalVoice(peerId, "ice", candidate);
+  };
+  peer.ontrack = (event) => {
+    let audio = voice.audios.get(peerId);
+    if (!audio) {
+      audio = document.createElement("audio");
+      audio.autoplay = true;
+      audio.playsInline = true;
+      voice.audios.set(peerId, audio);
+      document.body.append(audio);
+    }
+    audio.srcObject = event.streams[0];
+    audio.play().catch(() => {});
+  };
+  if (asOfferer) {
+    if (voice.stream) voice.stream.getTracks().forEach((track) => peer.addTrack(track, voice.stream));
+    else peer.addTransceiver("audio", { direction: "recvonly" });
+  }
+  return peer;
+}
+
+async function connectVoicePeer(peerId) {
+  const peer = ensureVoicePeer(peerId, true);
+  if (!peer || peer.signalingState !== "stable") return;
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  signalVoice(peerId, "offer", peer.localDescription);
+}
+
+function startGameVoice(room) {
+  stopGameVoice();
+  state.gameVoice = emptyGameVoice(room.id);
+  updateGameMicButton();
+  syncGameVoicePeers(room);
+}
+
+function syncGameVoicePeers(room) {
+  const voice = state.gameVoice;
+  if (!voice || voice.roomId !== room.id) return;
+  const ids = new Set((room.players || []).map((player) => player.id));
+  [...voice.peers.keys()].forEach((peerId) => {
+    if (!ids.has(peerId)) dropVoicePeer(peerId);
+  });
+  (room.players || []).forEach((player) => {
+    if (player.id !== state.me.id && state.me.id < player.id && !voice.peers.has(player.id)) {
+      connectVoicePeer(player.id).catch(() => {});
+    }
+  });
+}
+
+function stopGameVoice() {
+  const voice = state.gameVoice;
+  if (!voice) return;
+  voice.stream?.getTracks().forEach((track) => track.stop());
+  [...voice.peers.keys()].forEach(dropVoicePeer);
+  state.gameVoice = null;
+  updateGameMicButton();
+}
+
+async function handleGameVoiceSignal(data) {
+  const voice = state.gameVoice;
+  if (!voice || data.room_id !== voice.roomId || data.user_id === state.me?.id) return;
+  const peer = ensureVoicePeer(data.user_id, false);
+  if (!peer) return;
+  try {
+    if (data.kind === "offer") {
+      if (peer.signalingState === "have-local-offer" && state.me.id > data.user_id) {
+        await peer.setLocalDescription({ type: "rollback" });
+      }
+      await peer.setRemoteDescription(data.payload);
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      signalVoice(data.user_id, "answer", peer.localDescription);
+    } else if (data.kind === "answer") {
+      if (!peer.currentRemoteDescription) await peer.setRemoteDescription(data.payload);
+    } else if (data.kind === "ice" && data.payload) {
+      await peer.addIceCandidate(data.payload);
+    }
+  } catch {}
+}
+
+async function toggleGameMic() {
+  if (!state.gameVoice) return;
+  const voice = state.gameVoice;
+  const enabling = voice.muted;
+  if (enabling && !voice.stream) {
+    try {
+      voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch {
+      toast("اسمح بالميكروفون إذا تبي تتكلم");
+      return;
+    }
+    const track = voice.stream.getAudioTracks()[0];
+    if (track) track.enabled = false;
+    for (const [peerId, peer] of voice.peers) {
+      const sender = peer.getSenders().find((item) => !item.track || item.track.kind === "audio");
+      if (sender && track) await sender.replaceTrack(track);
+      else if (track) peer.addTrack(track, voice.stream);
+      try { await connectVoicePeer(peerId); } catch {}
+    }
+    (state.activeRoom?.players || []).forEach((player) => {
+      if (player.id !== state.me.id && !voice.peers.has(player.id)) {
+        connectVoicePeer(player.id).catch(() => {});
+      }
+    });
+  }
+  voice.muted = !enabling;
+  voice.stream?.getAudioTracks().forEach((track) => { track.enabled = enabling; });
+  updateGameMicButton();
+}
+
+$("#gameMic").addEventListener("click", () => { toggleGameMic().catch(() => toast("تعذّر تشغيل المايك")); });
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

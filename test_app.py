@@ -441,6 +441,64 @@ class RRAppTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_seen_questions_never_repeat_and_reveal_reaches_both(self):
+        host = self.app.test_client()
+        guest = self.app.test_client()
+        host.post("/api/register", json={"username": "مقدم سين", "password": "password123"})
+        guest.post("/api/register", json={"username": "فريق سين", "password": "password123"})
+        host_token = host.get("/api/me").get_json()["csrf_token"]
+        guest_token = guest.get("/api/me").get_json()["csrf_token"]
+        first = host.post(
+            "/api/social/rooms",
+            json={"name": "جولة أولى", "game_type": "seenjeem", "visibility": "public"},
+            headers={"X-CSRF-Token": host_token},
+        ).get_json()
+        guest.post(
+            f"/api/social/rooms/{first['id']}/join",
+            json={},
+            headers={"X-CSRF-Token": guest_token},
+        )
+        host.post(
+            f"/api/social/rooms/{first['id']}/seenjeem/setup",
+            json={"teams": ["أ", "ب"], "categories": ["لغات"]},
+            headers={"X-CSRF-Token": host_token},
+        )
+        host.post(
+            f"/api/social/rooms/{first['id']}/seenjeem/select",
+            json={"category": "لغات", "points": 100, "slot": 0},
+            headers={"X-CSRF-Token": host_token},
+        )
+        hidden = guest.get(f"/api/social/rooms/{first['id']}").get_json()["room"]["state"]["active_question"]
+        self.assertNotIn("answer", hidden)
+        question = host.get(f"/api/social/rooms/{first['id']}").get_json()["room"]["state"]["active_question"]
+        host.post(
+            f"/api/social/rooms/{first['id']}/seenjeem/reveal",
+            headers={"X-CSRF-Token": host_token},
+        )
+        shown = guest.get(f"/api/social/rooms/{first['id']}").get_json()["room"]["state"]["active_question"]
+        self.assertEqual(shown["answer"], question["answer"])
+        self.assertTrue(shown["revealed"])
+        second = host.post(
+            "/api/social/rooms",
+            json={"name": "جولة ثانية", "game_type": "seenjeem", "visibility": "public"},
+            headers={"X-CSRF-Token": host_token},
+        ).get_json()
+        host.post(
+            f"/api/social/rooms/{second['id']}/seenjeem/setup",
+            json={"teams": ["أ", "ب"], "categories": ["لغات"]},
+            headers={"X-CSRF-Token": host_token},
+        )
+        host.post(
+            f"/api/social/rooms/{second['id']}/seenjeem/select",
+            json={"category": "لغات", "points": 100, "slot": 0},
+            headers={"X-CSRF-Token": host_token},
+        )
+        again = host.get(f"/api/social/rooms/{second['id']}").get_json()["room"]["state"]["active_question"]
+        self.assertNotEqual(again["question"], question["question"])
+        catalog = host.get("/api/social/seenjeem/categories").get_json()["categories"]
+        self.assertIn("لغات", [item["name"] for item in catalog])
+        self.assertGreater(len(catalog), 12)
+
     def test_lonely_game_closes_after_the_deadline(self):
         host = self.app.test_client()
         host.post("/api/register", json={"username": "غرفة فاضية", "password": "password123"})
