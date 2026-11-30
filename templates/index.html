@@ -114,6 +114,17 @@
           <svg viewBox="0 0 24 24"><path d="M10 17l5-5-5-5m5 5H3m14-9h4v18h-4"/></svg>
         </button>
       </div>
+      <section id="avatarSizeSheet" class="avatar-size hidden">
+        <strong>أبعاد صورة الحساب</strong>
+        <img id="avatarPreview" alt="">
+        <label>العرض <input id="avatarWidth" type="range" min="30" max="100" value="100"></label>
+        <label>الارتفاع <input id="avatarHeight" type="range" min="30" max="100" value="100"></label>
+        <small id="avatarSizeLabel">الأبعاد كاملة</small>
+        <div class="composer-actions">
+          <button id="cancelAvatar" class="secondary-button" type="button">إلغاء</button>
+          <button id="saveAvatar" class="primary-small" type="button">حفظ الصورة</button>
+        </div>
+      </section>
       <div class="search-wrap">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
         <input id="userSearch" type="search" placeholder="ابحث عن شخص..." aria-label="بحث عن شخص">
@@ -218,8 +229,8 @@
           <button id="cancelStreak" type="button">إغلاق</button>
           <strong id="snapSoundName">بدون صوت</strong>
         </div>
-        <input id="streakMediaInput" class="hidden" type="file" accept="image/*,video/*">
-        <div id="streakMediaPreview" class="hidden"></div>
+        <input id="streakMediaInput" class="hidden" type="file" accept="image/*,video/*" multiple>
+        <div id="snapFilm" class="snap-film"></div>
         <div id="snapCaptureBar" class="snap-bar">
           <button id="pickMediaButton" type="button">من الصور</button>
           <button id="captureNowButton" class="shutter" type="button" aria-label="تصوير"></button>
@@ -227,6 +238,7 @@
         </div>
         <div id="snapReviewBar" class="snap-bar hidden">
           <button id="retakeSnap" type="button">إعادة</button>
+          <button id="addSnapPhoto" type="button">صورة ثانية</button>
           <button id="openSoundSheet" type="button">صوت</button>
           <button id="openSendSheet" type="button">إرسال</button>
         </div>
@@ -242,9 +254,13 @@
           <div id="snapSoundList"></div>
         </section>
         <section id="snapSendSheet" class="snap-sheet hidden">
-          <h3>إرسال الصورة</h3>
+          <h3>وين ينرسل؟</h3>
+          <div class="audience-switch">
+            <button id="audienceDirect" class="active" type="button">لشخص</button>
+            <button id="audienceGlobal" type="button">عام</button>
+          </div>
           <div id="snapPeople" class="snap-people"></div>
-          <label class="snap-global"><input id="globalStreak" type="checkbox"> ستريك عام</label>
+          <input id="globalStreak" class="hidden" type="checkbox">
           <select id="streakRecipients" class="hidden" multiple></select>
           <select id="shortcutSelect"><option value="">اختصار مستلمين</option></select>
           <textarea id="streakCaption" maxlength="180" rows="2" placeholder="كتابة اختيارية..."></textarea>
@@ -256,7 +272,20 @@
         <button class="active" data-streak-feed="mine" type="button">ستريكاتي</button>
         <button data-streak-feed="global" type="button">الستريك العام</button>
       </div>
-      <div id="streakFeed" class="streak-feed"></div>
+      <div id="streakFeed" class="story-rail"></div>
+      <section id="storyViewer" class="story-viewer hidden">
+        <div id="storyProgress" class="story-progress"></div>
+        <header>
+          <div id="storyWho"></div>
+          <button id="deleteStory" class="hidden" type="button">حذف</button>
+          <button id="closeStory" type="button">إغلاق</button>
+        </header>
+        <img id="storyImage" alt="">
+        <video id="storyVideo" playsinline class="hidden"></video>
+        <button id="storyPrev" type="button" aria-label="السابق"></button>
+        <button id="storyNext" type="button" aria-label="التالي"></button>
+        <p id="storyCaption"></p>
+      </section>
     </main>
 
     <main id="soundsPane" class="feature-pane hidden">

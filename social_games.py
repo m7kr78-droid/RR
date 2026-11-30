@@ -554,6 +554,8 @@ def register_social_games(
         }
         if "sound_id" not in streak_columns:
             init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN sound_id INTEGER")
+        if "group_id" not in streak_columns:
+            init_connection.execute("ALTER TABLE social_streak_posts ADD COLUMN group_id TEXT")
         room_columns = {
             row[1] for row in init_connection.execute("PRAGMA table_info(social_game_rooms)")
         }
@@ -637,6 +639,30 @@ def register_social_games(
                 item["sound_name"] = sound["name"]
                 item["sound_url"] = f"/api/social/sounds/{sound['id']}/file"
         return item
+
+    def group_story_rows(rows):
+        groups = []
+        by_key = {}
+        for row in rows:
+            key = row["group_id"] or f"single-{row['id']}"
+            if key not in by_key:
+                item = post_payload(row)
+                item["group_id"] = row["group_id"]
+                item["slides"] = []
+                by_key[key] = item
+                groups.append(item)
+            by_key[key]["slides"].insert(0, {
+                "id": row["id"],
+                "media_url": f"/api/social/media/{row['media_name']}",
+                "media_type": row["media_type"],
+                "mime_type": row["mime_type"],
+            })
+        for item in groups:
+            if not item["slides"]:
+                continue
+            item["media_url"] = item["slides"][0]["media_url"]
+            item["media_type"] = item["slides"][0]["media_type"]
+        return groups
 
     def emit_to_users(event, payload, ids):
         for target in set(ids):
@@ -838,7 +864,7 @@ def register_social_games(
                ORDER BY p.id DESC LIMIT 100""",
             (uid, uid),
         ).fetchall()
-        return jsonify(posts=[post_payload(row) for row in rows])
+        return jsonify(posts=group_story_rows(rows))
 
     @app.post("/api/social/streaks")
     @require_auth
@@ -846,16 +872,21 @@ def register_social_games(
         denied = require_social_role()
         if denied:
             return denied
-        upload = request.files.get("media")
-        mime = (upload.mimetype or "").lower() if upload else ""
-        if mime in IMAGE_TYPES:
-            kind, allowed = "photo", IMAGE_TYPES
-        elif mime in VIDEO_TYPES:
-            kind, allowed = "video", VIDEO_TYPES
-        elif mime in AUDIO_TYPES:
-            kind, allowed = "audio", AUDIO_TYPES
-        else:
-            return error("الملف يجب أن يكون صورة أو فيديو أو تسجيلاً صوتياً مدعوماً")
+        uploads = [item for item in request.files.getlist("media") if item and item.filename]
+        if not uploads or len(uploads) > 10:
+            return error("اختر من صورة إلى عشر صور")
+        prepared = []
+        for upload in uploads:
+            mime = (upload.mimetype or "").lower()
+            if mime in IMAGE_TYPES:
+                kind, allowed = "photo", IMAGE_TYPES
+            elif mime in VIDEO_TYPES:
+                kind, allowed = "video", VIDEO_TYPES
+            elif mime in AUDIO_TYPES:
+                kind, allowed = "audio", AUDIO_TYPES
+            else:
+                return error("كل الملفات يجب أن تكون صورة أو فيديو أو تسجيلاً صوتياً")
+            prepared.append((upload, kind, allowed))
         origin = str(request.form.get("origin", "")).strip().lower()
         audience = str(request.form.get("audience", "")).strip().lower()
         caption = str(request.form.get("caption", "")).strip()
@@ -884,30 +915,40 @@ def register_social_games(
             ).fetchone()
             if sound is None:
                 return error("الصوت المحدد غير متاح")
-        saved = save_upload(upload, allowed, media_root)
-        if saved is None:
-            return error("نوع الملف غير مدعوم")
-        filename, mime = saved
+        saved_files = []
+        for upload, kind, allowed in prepared:
+            saved = save_upload(upload, allowed, media_root)
+            if saved is None:
+                for name, _kind, _mime in saved_files:
+                    (media_root / name).unlink(missing_ok=True)
+                return error("نوع الملف غير مدعوم")
+            filename, mime = saved
+            saved_files.append((filename, kind, mime))
+        group_id = uuid.uuid4().hex
         db = get_db()
+        post_id = None
         try:
-            cursor = db.execute(
-                """INSERT INTO social_streak_posts
-                   (sender_id, media_name, media_type, mime_type, origin, audience,
-                    caption, sent_at, sound_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (user_id(), filename, kind, mime, origin, audience, caption, now(), sound_id),
-            )
-            post_id = cursor.lastrowid
-            db.executemany(
-                "INSERT INTO social_streak_recipients (post_id, recipient_id) VALUES (?, ?)",
-                [(post_id, recipient) for recipient in recipients],
-            )
+            sent_at = now()
+            for filename, kind, mime in saved_files:
+                cursor = db.execute(
+                    """INSERT INTO social_streak_posts
+                       (sender_id, media_name, media_type, mime_type, origin, audience,
+                        caption, sent_at, sound_id, group_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (user_id(), filename, kind, mime, origin, audience, caption, sent_at, sound_id, group_id),
+                )
+                post_id = cursor.lastrowid
+                db.executemany(
+                    "INSERT INTO social_streak_recipients (post_id, recipient_id) VALUES (?, ?)",
+                    [(post_id, recipient) for recipient in recipients],
+                )
             if audience == "direct" and update_streak:
                 for recipient in recipients:
                     update_streak(db, user_id(), recipient)
             db.commit()
         except Exception:
-            (media_root / filename).unlink(missing_ok=True)
+            for filename, _kind, _mime in saved_files:
+                (media_root / filename).unlink(missing_ok=True)
             raise
         payload = {"id": post_id, "sender_id": user_id(), "audience": audience}
         if audience == "global":
@@ -915,6 +956,33 @@ def register_social_games(
         else:
             emit_to_users("social-post-new", payload, recipients + [user_id()])
         return jsonify(ok=True, id=post_id), 201
+
+    @app.delete("/api/social/streaks/<int:post_id>")
+    @require_auth
+    def social_streak_delete(post_id):
+        row = get_db().execute(
+            "SELECT * FROM social_streak_posts WHERE id = ?", (post_id,)
+        ).fetchone()
+        if row is None:
+            return error("الستريك غير موجود", 404)
+        actor = current_user()
+        if row["sender_id"] != actor["id"] and actor["role"] != "developer":
+            return error("لا تملك صلاحية حذف هذا الستريك", 403)
+        if row["group_id"]:
+            rows = get_db().execute(
+                "SELECT * FROM social_streak_posts WHERE group_id = ?", (row["group_id"],)
+            ).fetchall()
+        else:
+            rows = [row]
+        ids = [item["id"] for item in rows]
+        placeholders = ",".join("?" for _ in ids)
+        get_db().execute(
+            f"DELETE FROM social_streak_posts WHERE id IN ({placeholders})", ids
+        )
+        get_db().commit()
+        for item in rows:
+            (media_root / item["media_name"]).unlink(missing_ok=True)
+        return jsonify(ok=True)
 
     @app.get("/api/social/media/<filename>")
     @require_auth
@@ -1006,6 +1074,22 @@ def register_social_games(
         return send_from_directory(
             sound_root, row["file_name"], mimetype=row["mime_type"], max_age=3600
         )
+
+    @app.delete("/api/social/sounds/<int:sound_id>")
+    @require_auth
+    def social_sound_delete(sound_id):
+        row = get_db().execute(
+            "SELECT * FROM social_sounds WHERE id = ?", (sound_id,)
+        ).fetchone()
+        if row is None:
+            return error("الصوت غير موجود", 404)
+        actor = current_user()
+        if row["owner_id"] != actor["id"] and actor["role"] != "developer":
+            return error("لا تملك صلاحية حذف هذا الصوت", 403)
+        get_db().execute("DELETE FROM social_sounds WHERE id = ?", (sound_id,))
+        get_db().commit()
+        (sound_root / row["file_name"]).unlink(missing_ok=True)
+        return jsonify(ok=True)
 
     def shortcut_payload(shortcut):
         members = get_db().execute(

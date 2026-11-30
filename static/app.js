@@ -29,7 +29,13 @@ const state = {
   snapStream: null,
   snapFacing: "environment",
   snapAudio: null,
+  snapSlides: [],
   librarySounds: [],
+  storyItems: [],
+  storyCursor: 0,
+  storySlide: 0,
+  storyTimer: null,
+  avatarSource: null,
 };
 
 const avatarColors = [
@@ -705,19 +711,53 @@ $("#blockButton").addEventListener("click", async () => {
 
 $("#myAvatar").addEventListener("click", () => $("#avatarInput").click());
 $("#changeAvatar").addEventListener("click", () => $("#avatarInput").click());
-$("#avatarInput").addEventListener("change", async () => {
+$("#avatarInput").addEventListener("change", () => {
   const file = $("#avatarInput").files[0];
   if (!file) return;
+  state.avatarSource = file;
+  $("#avatarWidth").value = "100";
+  $("#avatarHeight").value = "100";
+  $("#avatarSizeLabel").textContent = "الأبعاد كاملة";
+  $("#avatarPreview").src = URL.createObjectURL(file);
+  $("#avatarSizeSheet").classList.remove("hidden");
+});
+["avatarWidth", "avatarHeight"].forEach((id) => {
+  $("#" + id).addEventListener("input", () => {
+    const width = Number($("#avatarWidth").value);
+    const height = Number($("#avatarHeight").value);
+    $("#avatarSizeLabel").textContent = width === 100 && height === 100 ? "الأبعاد كاملة" : `${width}% × ${height}%`;
+    if (!state.avatarSource) return;
+    cropImageFile(state.avatarSource, width, height).then((file) => {
+      $("#avatarPreview").src = URL.createObjectURL(file);
+    }).catch(() => {});
+  });
+});
+$("#cancelAvatar").addEventListener("click", () => {
+  state.avatarSource = null;
+  $("#avatarInput").value = "";
+  $("#avatarSizeSheet").classList.add("hidden");
+});
+$("#saveAvatar").addEventListener("click", async () => {
+  if (!state.avatarSource) return;
+  const file = await cropImageFile(
+    state.avatarSource,
+    Number($("#avatarWidth").value),
+    Number($("#avatarHeight").value),
+  );
   const form = new FormData();
   form.append("avatar", file);
+  $("#saveAvatar").disabled = true;
   try {
     const data = await api("/api/me/avatar", { method: "POST", body: form });
     state.me = { ...state.me, ...data.user };
     refreshMyAvatar();
+    $("#avatarSizeSheet").classList.add("hidden");
+    state.avatarSource = null;
     toast("تم تغيير صورة الحساب");
   } catch (error) {
     toast(error.message);
   } finally {
+    $("#saveAvatar").disabled = false;
     $("#avatarInput").value = "";
   }
 });
@@ -999,7 +1039,10 @@ function switchView(view) {
   }
   $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
   if (view === "photos") loadPosts();
-  if (view !== "streak") resetStreakComposer();
+  if (view !== "streak") {
+    resetStreakComposer();
+    closeStory();
+  }
   if (view === "streak") loadStreakFeed();
   if (view === "sounds") loadSounds();
   if (view === "games") loadGameRooms();
@@ -1158,7 +1201,7 @@ function populateSocialUsers() {
   selects.forEach((select) => {
     const selected = new Set([...select.selectedOptions].map((option) => Number(option.value)));
     select.replaceChildren();
-    state.users.filter((user) => user.role === "user").forEach((user) => {
+    state.users.filter((user) => user.id !== state.me.id).forEach((user) => {
       const option = document.createElement("option");
       option.value = user.id;
       option.textContent = user.username;
@@ -1177,7 +1220,9 @@ $("#flipCameraButton").addEventListener("click", async () => {
   try { await startSnapCamera(); } catch { toast("تعذّر قلب الكاميرا"); }
 });
 $("#retakeSnap").addEventListener("click", async () => {
-  state.socialMediaFile = null;
+  state.snapSlides.pop();
+  state.socialMediaFile = state.snapSlides.at(-1) || null;
+  renderSnapFilm();
   stopSnapAudio();
   try { await startSnapCamera(); } catch { toast("اسمح باستخدام الكاميرا أو اختر من الصور"); }
 });
@@ -1197,11 +1242,21 @@ $("#pickMediaButton").addEventListener("click", () => {
   $("#streakMediaInput").accept = "image/*,video/*";
   $("#streakMediaInput").click();
 });
+$("#addSnapPhoto").addEventListener("click", async () => {
+  $("#snapSoundSheet").classList.add("hidden");
+  $("#snapSendSheet").classList.add("hidden");
+  try {
+    await startSnapCamera();
+  } catch {
+    $("#streakMediaInput").click();
+  }
+});
 $("#streakMediaInput").addEventListener("change", () => {
-  const file = $("#streakMediaInput").files[0];
-  if (!file) return;
+  const files = [...$("#streakMediaInput").files];
+  if (!files.length) return;
   state.socialOrigin = "gallery";
-  setSocialMedia(file);
+  files.forEach((file, index) => setSocialMedia(file, index > 0 || state.snapSlides.length > 0));
+  $("#streakMediaInput").value = "";
 });
 
 async function openSnap() {
@@ -1210,6 +1265,8 @@ async function openSnap() {
   $("#snapSendSheet").classList.add("hidden");
   chooseSnapSound(null);
   state.socialMediaFile = null;
+  state.snapSlides = [];
+  renderSnapFilm();
   state.socialOrigin = "camera";
   loadSounds();
   try {
@@ -1248,6 +1305,19 @@ function stopSnapCamera() {
   if (camera) camera.srcObject = null;
 }
 
+function renderSnapFilm() {
+  const film = $("#snapFilm");
+  if (!film) return;
+  film.replaceChildren();
+  state.snapSlides.forEach((file, index) => {
+    const thumb = document.createElement(file.type.startsWith("video/") ? "video" : "img");
+    thumb.src = URL.createObjectURL(file);
+    if (index === state.snapSlides.length - 1) thumb.className = "active";
+    film.append(thumb);
+  });
+  film.classList.toggle("hidden", !state.snapSlides.length);
+}
+
 function captureSnap() {
   const camera = $("#snapCamera");
   if (!state.snapStream || !camera.videoWidth) {
@@ -1261,13 +1331,21 @@ function captureSnap() {
   canvas.toBlob((blob) => {
     if (!blob) return;
     state.socialOrigin = "camera";
-    setSocialMedia(new File([blob], `snap-${Date.now()}.jpg`, { type: "image/jpeg" }));
+    setSocialMedia(new File([blob], `snap-${Date.now()}.jpg`, { type: "image/jpeg" }), state.snapSlides.length > 0);
   }, "image/jpeg", 0.92);
 }
 
-function setSocialMedia(file) {
+function setSocialMedia(file, append = false) {
+  if (!append) state.snapSlides = [];
+  state.snapSlides.push(file);
+  if (state.snapSlides.length > 10) {
+    state.snapSlides.pop();
+    toast("الحد عشر صور في الستريك الواحد");
+    return;
+  }
   state.socialMediaFile = file;
   state.snapSource = file;
+  renderSnapFilm();
   resetSizeControls("snap");
   stopSnapCamera();
   const url = URL.createObjectURL(file);
@@ -1400,7 +1478,7 @@ function renderSnapPeople() {
     chip.addEventListener("click", () => {
       option.selected = !option.selected;
       chip.classList.toggle("active", option.selected);
-      if (option.selected) $("#globalStreak").checked = false;
+      if (option.selected) setAudience("direct");
     });
     box.append(chip);
   });
@@ -1441,10 +1519,12 @@ function resetStreakComposer() {
   $("#streakComposer")?.classList.add("hidden");
   if ($("#streakMediaInput")) $("#streakMediaInput").value = "";
   if ($("#streakCaption")) $("#streakCaption").value = "";
-  if ($("#globalStreak")) $("#globalStreak").checked = false;
+  if ($("#globalStreak")) setAudience("direct");
   if ($("#streakSound")) $("#streakSound").value = "";
   if ($("#snapSoundName")) $("#snapSoundName").textContent = "بدون صوت";
   state.socialMediaFile = null;
+  state.snapSlides = [];
+  renderSnapFilm();
   state.snapSource = null;
   state.socialOrigin = "gallery";
   $("#snapSizeSheet")?.classList.add("hidden");
@@ -1461,11 +1541,13 @@ $("#sendStreak").addEventListener("click", async () => {
     toast("اختر مستلمًا أو فعّل الستريك العام");
     return;
   }
-  const media = state.socialMediaFile.type.startsWith("image/")
-    ? await cropImageFile(state.snapSource || state.socialMediaFile, Number($("#snapWidth").value), Number($("#snapHeight").value))
-    : state.socialMediaFile;
+  const width = Number($("#snapWidth").value);
+  const height = Number($("#snapHeight").value);
   const form = new FormData();
-  form.append("media", media);
+  for (const file of state.snapSlides) {
+    const media = file.type.startsWith("image/") ? await cropImageFile(file, width, height) : file;
+    form.append("media", media);
+  }
   form.append("recipients", JSON.stringify(recipients));
   form.append("audience", $("#globalStreak").checked ? "global" : "direct");
   form.append("origin", state.socialOrigin);
@@ -1502,6 +1584,7 @@ async function loadStreakFeed(feed = document.querySelector("[data-streak-feed].
 function renderStreakFeed(items) {
   const container = $("#streakFeed");
   container.replaceChildren();
+  state.storyItems = items;
   if (!items.length) {
     const empty = document.createElement("div");
     empty.className = "empty-posts";
@@ -1509,11 +1592,10 @@ function renderStreakFeed(items) {
     container.append(empty);
     return;
   }
-  items.forEach((item) => {
-    const card = document.createElement("article");
-    card.className = "streak-card";
-    const head = document.createElement("div");
-    head.className = "streak-card-head";
+  items.forEach((item, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "story-bubble";
     const avatar = document.createElement("div");
     avatar.className = "avatar";
     setAvatar(avatar, {
@@ -1521,52 +1603,128 @@ function renderStreakFeed(items) {
       role: item.role || item.sender_role || "user",
       avatar_url: item.avatar_url,
     });
-    const meta = document.createElement("div");
-    const name = document.createElement("strong");
-    name.textContent = item.username || item.sender_name;
-    const sent = document.createElement("small");
-    sent.textContent = new Date(item.created_at || item.sent_at).toLocaleString("ar");
-    meta.append(name, sent);
-    const origin = document.createElement("span");
-    origin.className = "streak-origin";
-    origin.textContent = item.origin === "camera" ? "مباشر • وقت الإرسال" : "من الصور";
-    head.append(avatar, meta, origin);
-    card.append(head);
-    const url = item.media_url || item.url || `/api/social/media/${encodeURIComponent(item.filename || item.media_name)}`;
-    let media;
-    const kind = item.kind || item.media_type || "";
-    if (kind.startsWith("image") || kind === "photo") media = document.createElement("img");
-    else if (kind.startsWith("video") || kind === "video") {
-      media = document.createElement("video"); media.controls = true; media.playsInline = true;
-    } else {
-      media = document.createElement("audio"); media.controls = true;
-    }
-    media.src = url;
-    card.append(media);
-    if (item.sound_url) {
-      const sound = document.createElement("span");
-      sound.className = "streak-origin";
-      sound.textContent = item.sound_name ? `♫ ${item.sound_name}` : "♫ صوت";
-      head.append(sound);
-      media.addEventListener("click", () => {
-        if (state.feedAudio && state.feedAudio !== card.audio) state.feedAudio.pause();
-        if (!card.audio) {
-          card.audio = new Audio(item.sound_url);
-          card.audio.loop = true;
-        }
-        if (card.audio.paused) card.audio.play();
-        else card.audio.pause();
-        state.feedAudio = card.audio;
-      });
-    }
-    if (item.caption) {
-      const caption = document.createElement("p");
-      caption.textContent = item.caption;
-      card.append(caption);
-    }
-    container.append(card);
+    const name = document.createElement("small");
+    const who = item.username || item.sender_name || "";
+    const count = (item.slides || []).length;
+    name.textContent = count > 1 ? `${who} • ${count}` : who;
+    button.append(avatar, name);
+    button.addEventListener("click", () => openStory(index));
+    container.append(button);
   });
 }
+
+function storySlides(item) {
+  if (item?.slides?.length) return item.slides;
+  return [{ media_url: item.media_url, media_type: item.media_type || item.kind || "photo" }];
+}
+
+function openStory(index) {
+  state.storyCursor = index;
+  state.storySlide = 0;
+  $("#storyViewer").classList.remove("hidden");
+  showStorySlide();
+}
+
+function closeStory() {
+  clearTimeout(state.storyTimer);
+  state.storyAudio?.pause();
+  state.storyAudio = null;
+  const video = $("#storyVideo");
+  video.pause();
+  video.classList.add("hidden");
+  $("#storyViewer").classList.add("hidden");
+}
+
+function showStorySlide() {
+  clearTimeout(state.storyTimer);
+  const item = state.storyItems[state.storyCursor];
+  if (!item) {
+    closeStory();
+    return;
+  }
+  const slides = storySlides(item);
+  if (state.storySlide >= slides.length) {
+    openStory(state.storyCursor + 1);
+    return;
+  }
+  if (state.storySlide < 0) {
+    if (state.storyCursor === 0) {
+      state.storySlide = 0;
+    } else {
+      state.storyCursor -= 1;
+      state.storySlide = storySlides(state.storyItems[state.storyCursor]).length - 1;
+    }
+  }
+  const slide = storySlides(state.storyItems[state.storyCursor])[state.storySlide];
+  const progress = $("#storyProgress");
+  progress.replaceChildren();
+  storySlides(state.storyItems[state.storyCursor]).forEach((_entry, index) => {
+    const bar = document.createElement("span");
+    if (index <= state.storySlide) bar.className = "seen";
+    progress.append(bar);
+  });
+  const who = $("#storyWho");
+  who.replaceChildren();
+  const avatar = document.createElement("div");
+  avatar.className = "avatar";
+  const current = state.storyItems[state.storyCursor];
+  setAvatar(avatar, {
+    username: current.username || current.sender_name,
+    role: current.role || current.sender_role || "user",
+    avatar_url: current.avatar_url,
+  });
+  const label = document.createElement("div");
+  const title = document.createElement("strong");
+  title.textContent = current.username || current.sender_name || "";
+  const detail = document.createElement("small");
+  const people = (current.recipients || []).map((person) => person.username).filter(Boolean);
+  detail.textContent = current.audience === "global" ? "عام" : (people.join("، ") || "لشخص");
+  label.append(title, detail);
+  who.append(avatar, label);
+  const mine = current.sender_id === state.me?.id || state.me?.role === "developer";
+  $("#deleteStory").classList.toggle("hidden", !mine);
+  const image = $("#storyImage");
+  const video = $("#storyVideo");
+  const kind = slide.media_type || "";
+  if (kind === "video" || kind.startsWith("video")) {
+    image.classList.add("hidden");
+    video.classList.remove("hidden");
+    video.src = slide.media_url;
+    video.play().catch(() => {});
+    video.onended = () => { state.storySlide += 1; showStorySlide(); };
+  } else {
+    video.pause();
+    video.classList.add("hidden");
+    image.classList.remove("hidden");
+    image.src = slide.media_url;
+    state.storyTimer = setTimeout(() => { state.storySlide += 1; showStorySlide(); }, 5000);
+  }
+  $("#storyCaption").textContent = current.caption || (current.sound_name ? `♫ ${current.sound_name}` : "");
+  state.storyAudio?.pause();
+  if (current.sound_url) {
+    if (!state.storyAudio || state.storyAudio.src !== new URL(current.sound_url, location.href).href) {
+      state.storyAudio = new Audio(current.sound_url);
+      state.storyAudio.loop = true;
+    }
+    state.storyAudio.play().catch(() => {});
+  }
+}
+
+$("#closeStory").addEventListener("click", closeStory);
+$("#storyNext").addEventListener("click", () => { state.storySlide += 1; showStorySlide(); });
+$("#storyPrev").addEventListener("click", () => { state.storySlide -= 1; showStorySlide(); });
+$("#deleteStory").addEventListener("click", async () => {
+  const item = state.storyItems[state.storyCursor];
+  if (!item) return;
+  try {
+    await api(`/api/social/streaks/${item.id}`, { method: "DELETE" });
+    closeStory();
+    loadStreakFeed();
+    toast("تم حذف الستريك");
+  } catch (error) {
+    toast(error.message);
+  }
+});
 
 $("#shortcutSelect").addEventListener("change", () => {
   const shortcut = state.shortcuts?.find((item) => item.id === Number($("#shortcutSelect").value));
@@ -1577,9 +1735,23 @@ $("#shortcutSelect").addEventListener("change", () => {
     ),
   );
   [...$("#streakRecipients").options].forEach((option) => { option.selected = members.has(Number(option.value)); });
-  $("#globalStreak").checked = false;
+  setAudience("direct");
   renderSnapPeople();
 });
+
+function setAudience(mode) {
+  const global = mode === "global";
+  $("#globalStreak").checked = global;
+  $("#audienceGlobal")?.classList.toggle("active", global);
+  $("#audienceDirect")?.classList.toggle("active", !global);
+  $("#snapPeople")?.classList.toggle("hidden", global);
+  if (global) {
+    [...$("#streakRecipients").options].forEach((option) => { option.selected = false; });
+    renderSnapPeople();
+  }
+}
+$("#audienceDirect")?.addEventListener("click", () => setAudience("direct"));
+$("#audienceGlobal")?.addEventListener("click", () => setAudience("global"));
 
 $("#newSoundButton").addEventListener("click", () => $("#soundComposer").classList.toggle("hidden"));
 $("#cancelSound").addEventListener("click", () => {
@@ -1788,6 +1960,22 @@ function renderSounds(sounds) {
     audio.controls = true;
     audio.src = sound.audio_url || sound.url || `/api/social/media/${encodeURIComponent(sound.filename)}`;
     card.append(meta, audio);
+    if (sound.owner_id === state.me?.id || state.me?.role === "developer") {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "secondary-button";
+      remove.textContent = "حذف";
+      remove.addEventListener("click", async () => {
+        try {
+          await api(`/api/social/sounds/${sound.id}`, { method: "DELETE" });
+          loadSounds();
+          toast("تم حذف الصوت");
+        } catch (error) {
+          toast(error.message);
+        }
+      });
+      card.append(remove);
+    }
     container.append(card);
   });
 }

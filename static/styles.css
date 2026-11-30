@@ -314,6 +314,36 @@ button.avatar { border: 0; padding: 0; cursor: pointer; font: inherit; }
 .streak-card img, .streak-card video { width: 100%; max-height: 580px; object-fit: contain; background: #07090d; display: block; }
 .streak-card audio { width: calc(100% - 24px); margin: 18px 12px; }
 .streak-card > p { margin: 0; padding: 12px; font-size: 12px; }
+.story-rail { max-width: 680px; margin: 8px auto 20px; display: flex; gap: 14px; overflow-x: auto; padding: 8px 16px 12px; }
+.story-bubble { width: 74px; flex: 0 0 auto; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.story-bubble .avatar { width: 62px; height: 62px; margin: 0 auto 6px; border-radius: 50%; border: 2px solid var(--accent); }
+.story-bubble small { display: block; max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.story-viewer { position: fixed; inset: 0; z-index: 60; background: #05060a; color: #fff; }
+.story-viewer img, .story-viewer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.story-progress { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 2; display: flex; gap: 4px; }
+.story-progress span { flex: 1; height: 3px; border-radius: 3px; background: rgba(255,255,255,.35); }
+.story-progress span.seen { background: #fff; }
+.story-viewer header { position: absolute; top: max(22px, calc(env(safe-area-inset-top) + 12px)); left: 12px; right: 12px; z-index: 2; display: flex; align-items: center; gap: 8px; }
+.story-viewer header button, .audience-switch button { border: 0; border-radius: 8px; background: rgba(255,255,255,.16); color: #fff; padding: 8px 10px; cursor: pointer; }
+#storyWho { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#storyWho .avatar { width: 34px; height: 34px; border-radius: 50%; }
+#storyWho strong, #storyWho small { display: block; }
+#storyWho small { color: rgba(255,255,255,.75); font-size: 10px; }
+.story-viewer #storyPrev, .story-viewer #storyNext { position: absolute; top: 80px; bottom: 90px; width: 40%; z-index: 2; background: transparent; border: 0; }
+.story-viewer #storyPrev { left: 0; }
+.story-viewer #storyNext { right: 0; }
+#storyCaption { position: absolute; left: 16px; right: 16px; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 2; text-align: center; }
+.snap-film { position: absolute; top: max(18px, env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 3; display: flex; gap: 6px; overflow-x: auto; }
+.snap-film.hidden { display: none; }
+.snap-film img, .snap-film video { width: 42px; height: 58px; object-fit: cover; border-radius: 8px; border: 2px solid transparent; }
+.snap-film .active { border-color: #fff; }
+.audience-switch { display: flex; gap: 8px; margin-bottom: 10px; }
+.audience-switch button { flex: 1; color: var(--text); background: transparent; border: 1px solid var(--line); }
+.audience-switch button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.avatar-size { margin: 0 16px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.avatar-size img { width: 92px; height: 92px; object-fit: cover; border-radius: 50%; display: block; margin: 8px auto; }
+.avatar-size label, .avatar-size small { display: block; margin-top: 8px; color: var(--muted); font-size: 11px; }
+.sound-card .secondary-button { grid-column: 1 / -1; justify-self: start; }
 .sound-card { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .sound-card strong, .sound-card small { display: block; }
 .sound-card strong { font-size: 12px; }

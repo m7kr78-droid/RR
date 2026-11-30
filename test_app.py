@@ -343,6 +343,89 @@ class RRAppTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 201)
 
+    def test_multi_photo_streak_and_deletes(self):
+        self.register("صاحب ستريك")
+        token = self.client.get("/api/me").get_json()["csrf_token"]
+        other = self.app.test_client()
+        other.post(
+            "/api/register",
+            json={"username": "مستلم صور", "password": "password123"},
+        )
+        other_id = other.get("/api/me").get_json()["user"]["id"]
+        response = self.client.post(
+            "/api/social/streaks",
+            data={
+                "media": [
+                    (BytesIO(b"one-photo"), "one.jpg", "image/jpeg"),
+                    (BytesIO(b"two-photo"), "two.jpg", "image/jpeg"),
+                ],
+                "origin": "gallery",
+                "audience": "global",
+                "recipients": "[]",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+        direct = self.client.post(
+            "/api/social/streaks",
+            data={
+                "media": (BytesIO(b"direct-photo"), "direct.jpg", "image/jpeg"),
+                "origin": "camera",
+                "audience": "direct",
+                "recipients": f"[{other_id}]",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(direct.status_code, 201, direct.get_data(as_text=True))
+        posts = other.get("/api/social/streaks").get_json()["posts"]
+        grouped = [item for item in posts if len(item["slides"]) == 2]
+        self.assertEqual(len(grouped), 1)
+        self.assertEqual(grouped[0]["audience"], "global")
+        personal = [item for item in posts if item["audience"] == "direct"]
+        self.assertEqual(len(personal), 1)
+        stranger = self.app.test_client()
+        stranger.post(
+            "/api/register",
+            json={"username": "غريب ستريك", "password": "password123"},
+        )
+        stranger_token = stranger.get("/api/me").get_json()["csrf_token"]
+        denied = stranger.delete(
+            f"/api/social/streaks/{personal[0]['id']}",
+            headers={"X-CSRF-Token": stranger_token},
+        )
+        self.assertEqual(denied.status_code, 403)
+        removed = self.client.delete(
+            f"/api/social/streaks/{grouped[0]['id']}",
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(any(len(item["slides"]) == 2 for item in other.get("/api/social/streaks").get_json()["posts"]))
+        sound = self.client.post(
+            "/api/social/sounds",
+            data={
+                "audio": (BytesIO(b"delete-me"), "gone.webm", "audio/webm"),
+                "name": "صوت للحذف",
+                "visibility": "public",
+            },
+            headers={"X-CSRF-Token": token},
+            content_type="multipart/form-data",
+        )
+        sound_id = sound.get_json()["id"]
+        blocked = stranger.delete(
+            f"/api/social/sounds/{sound_id}",
+            headers={"X-CSRF-Token": stranger_token},
+        )
+        self.assertEqual(blocked.status_code, 403)
+        deleted = self.client.delete(
+            f"/api/social/sounds/{sound_id}",
+            headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(deleted.status_code, 200)
+        names = [item["name"] for item in self.client.get("/api/social/sounds").get_json()["sounds"]]
+        self.assertNotIn("صوت للحذف", names)
+
     def test_xo_uno_and_seenjeem_rooms(self):
         host = self.app.test_client()
         guest = self.app.test_client()
