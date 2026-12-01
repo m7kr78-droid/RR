@@ -2074,7 +2074,11 @@ function showStorySlide() {
     }
     video.classList.add("hidden");
     image.classList.remove("hidden");
-    if (image.src !== new URL(slide.media_url, location.href).href) image.src = slide.media_url;
+    const nextSrc = new URL(slide.media_url, location.href).href;
+    if (image.getAttribute("src") !== slide.media_url && image.src !== nextSrc) {
+      image.decoding = "async";
+      image.src = slide.media_url;
+    }
   }
   const soundMark = $("#storySound");
   if (current.sound_name && current.sound_x != null && current.sound_y != null) {
