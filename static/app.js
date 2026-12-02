@@ -2937,10 +2937,10 @@ function renderSeenJeem(room, container) {
     const setup = document.createElement("div");
     setup.className = "quiz-setup";
     setup.innerHTML = `
-      <h3>إعداد سين جيم</h3>
+      <h3>سين جيم</h3>
       <input id="teamOneName" placeholder="اسم الفريق الأول" value="الفريق الأول">
       <input id="teamTwoName" placeholder="اسم الفريق الثاني" value="الفريق الثاني">
-      <p>اختر الخانات. داخل كل خانة، مثل الأفلام، تختار فئتها قبل السؤال. ونفس الشيء لباقي الخانات.</p>
+      <p>اختر الفئات. كل فئة لها صورتها، وداخلها فرعان قبل ما يطلع السؤال.</p>
       <div id="quizCategories" class="quiz-categories"></div>
       <button id="startQuiz" class="primary-small" type="button">بدء اللعبة</button>`;
     container.append(setup);
@@ -2950,7 +2950,8 @@ function renderSeenJeem(room, container) {
       label.className = "quiz-pick";
       const image = document.createElement("img");
       image.src = category.image;
-      image.alt = "";
+      image.alt = category.name;
+      image.decoding = "async";
       const name = document.createElement("span");
       name.textContent = category.name;
       const checkbox = document.createElement("input");
@@ -2977,8 +2978,18 @@ function renderSeenJeem(room, container) {
   const teamTwo = game.teams?.[1] || game.team_two || { name: "الفريق الثاني", score: 0 };
   game.team_one = teamOne;
   game.team_two = teamTwo;
-  const scores = document.createElement("h3");
-  scores.textContent = `${teamOne.name}: ${teamOne.score || 0} — ${teamTwo.name}: ${teamTwo.score || 0}`;
+  const scores = document.createElement("div");
+  scores.className = "quiz-scores";
+  [teamOne, teamTwo].forEach((team, index) => {
+    const chip = document.createElement("div");
+    chip.className = `quiz-score${phase !== "finished" && game.turn === index ? " turn" : ""}`;
+    const points = document.createElement("b");
+    points.textContent = team.score || 0;
+    const name = document.createElement("span");
+    name.textContent = team.name;
+    chip.append(points, name);
+    scores.append(chip);
+  });
   container.append(scores);
   if (phase === "finished") {
     const done = document.createElement("p");
@@ -3006,7 +3017,8 @@ function renderSeenJeem(room, container) {
     if (info.image) {
       const image = document.createElement("img");
       image.src = info.image;
-      image.alt = "";
+      image.alt = info.name;
+      image.decoding = "async";
       head.append(image);
     }
     const title = document.createElement("strong");
@@ -3037,7 +3049,9 @@ function renderActiveQuestion(room, game, container) {
   if (imageSource) {
     const image = document.createElement("img");
     image.src = imageSource;
-    image.alt = "";
+    image.alt = question.category;
+    image.className = "question-banner";
+    image.decoding = "async";
     card.append(image);
   }
   const meta = document.createElement("p");
